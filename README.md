@@ -29,14 +29,62 @@ where is this being used *incorrectly*, in ways that still run without erroring.
 Adding support for a new SDK means writing a new rule pack. It never means modifying the
 engine — there is a test that enforces this (`tests/test_invariants.py`).
 
-## Quick start
+## Running it on your machine
+
+Everything runs locally. There is no server, no hosted database, and no account to create.
+
+**Requirements:** Python 3.11+ and `git`. That is the whole list.
 
 ```bash
+git clone <this repo>
+cd Field-Report
+
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+
+pip install -r requirements.txt    # exact versions this was verified against
 pip install -e .
+
+pytest tests/                      # 30 tests, ~1s, no network needed
+```
+
+Then run the pipeline:
+
+```bash
 sdkintel --config runs/clerk.json run --pack rulepacks/clerk-python/pack.yaml
 ```
 
-That runs the whole pipeline and writes `out/report-<package>-<run>.md`.
+It writes `out/report-clerk-backend-api-<run>.md`. A full first run on the Clerk corpus takes
+roughly 10 minutes and downloads about 1 GB of git history into `cache/`. Re-runs are far
+faster because nothing is fetched twice.
+
+If you would rather read the output before running anything, a generated report is committed
+at [`examples/report-clerk-backend-api.md`](examples/report-clerk-backend-api.md).
+
+### What touches the network, and when
+
+| Stage | Needs network | Talks to |
+|---|---|---|
+| discover | only in `auto` mode | ecosyste.ms, github.com (falls back to `seeds/`) |
+| catalog | first run only | pypi.org, files.pythonhosted.org |
+| retrieve | first run only | github.com over plain git |
+| parse, profile, attribute, analyze, report | never | nothing |
+
+So rule development - the part you repeat - is entirely offline. Add `--frozen` to forbid
+network access outright; the run then uses only what is already cached.
+
+### Where local state lives
+
+```
+cache/repos/    blobless git clones (the raw-bytes cache; ~1 GB for Clerk)
+cache/http/     cached API responses
+cache/wheels/   downloaded SDK wheels, by content hash
+out/sdkintel.sqlite   every derived table
+out/report-*.md       generated reports
+```
+
+Both directories are gitignored and safe to delete: removing them costs re-fetch time and
+nothing else. To start completely clean, `rm -rf cache out`.
 
 Each stage is also a command of its own, and they only communicate through the database,
 so you can re-run any one in isolation while debugging:
@@ -73,20 +121,26 @@ SELECT stage, kind, COUNT(*) FROM issues WHERE run_id = ? GROUP BY stage, kind;
 
 ## Database
 
-SQLite by default — zero setup, and it keeps re-runs offline.
+**Local SQLite, by default and with no setup.** The file is `out/sdkintel.sqlite`; you can
+open it with the `sqlite3` CLI or any SQLite browser while the pipeline is running.
 
-For Supabase or any PostgreSQL, pass a connection string; the schema and every query are
-the same:
+```bash
+sqlite3 out/sdkintel.sqlite "SELECT symbol, COUNT(*) FROM usage_records GROUP BY symbol"
+```
+
+Nothing is sent anywhere. If you ever want the results in a shared Postgres or Supabase
+instead, that path exists and uses the identical schema and queries:
 
 ```bash
 pip install -e '.[postgres]'
-export DATABASE_URL="postgresql://postgres:...@db.<project>.supabase.co:5432/postgres"
-sdkintel --config runs/clerk.json run
-# or: sdkintel --db postgresql://... run
+sdkintel --db postgresql://... run     # or set DATABASE_URL
 ```
 
+It is strictly opt-in - omit it and the project never opens a network connection to a
+database at all.
+
 There is no ORM. Every query is plain SQL with `?` placeholders (rewritten to `%s` for
-Postgres), so anything you see in the code can be pasted straight into `psql`.
+Postgres), so anything you see in the code can be pasted straight into `sqlite3` or `psql`.
 
 ## How re-runs stay cheap
 
