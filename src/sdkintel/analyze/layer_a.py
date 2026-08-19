@@ -46,6 +46,10 @@ def _base_where(scope: str = "wild") -> str:
         " FROM usage_records u JOIN repos r ON r.repo_id = u.repo_id"
         f" WHERE r.corpus = '{scope}' AND (r.vendors_sdk IS NULL OR r.vendors_sdk = 0)"
         "   AND u.resolution_confidence = 'certain'"
+        # The symbol must exist in the SDK's own surface. Attribute chains can run
+        # off the end of it - state.payload.items() is a dict method on returned
+        # data, not API surface - and counting those invents symbols.
+        "   AND u.in_catalog = 1"
     )
 
 
@@ -131,12 +135,12 @@ def argument_patterns(ctx: Ctx) -> list[dict]:
             continue
         for arg in args:
             if arg.get("name"):
-                stats = entry["kwargs"].setdefault(arg["name"], {"n": 0, "values": {}})
+                stats = entry["kwargs"].setdefault(arg["name"], {"n": 0, "value_counts": {}})
                 stats["n"] += 1
                 val = arg.get("literal_value")
                 if val is not None and not isinstance(val, (dict, list)):
                     key = str(val)[:40]
-                    stats["values"][key] = stats["values"].get(key, 0) + 1
+                    stats["value_counts"][key] = stats["value_counts"].get(key, 0) + 1
             else:
                 entry["positional"] += 1
     out = []
@@ -226,7 +230,15 @@ def staleness(ctx: Ctx) -> None:
     stale_ids = []
     order = {r["version"]: r["ordinal"] for r in ctx.db.query(
         "SELECT version, ordinal FROM releases WHERE package=?", (package,))}
+    # Only versions we actually opened can support a staleness claim: symbol
+    # lifetimes are interpolated between catalogued versions, so a version in
+    # between might well contain a symbol the interpolation says was gone.
+    catalogued = {r["version"] for r in ctx.db.query(
+        "SELECT version FROM releases WHERE package=? AND surface_hash IS NOT NULL",
+        (package,))}
     for row in rows:
+        if row["sdk_version"] not in catalogued:
+            continue
         pinned = order.get(row["sdk_version"])
         intro = order.get(row["introduced_in"])
         removed = order.get(row["removed_in"])
@@ -265,7 +277,7 @@ def detect_outliers(ctx: Ctx) -> list[dict]:
     # 1. rare argument values on otherwise common calls
     for entry in argument_patterns(ctx):
         for name, stats in entry["kwargs"].items():
-            for value, n in stats["values"].items():
+            for value, n in stats["value_counts"].items():
                 ex = ctx.db.query(f"""
                     SELECT u.record_id, u.repo_id, u.file_path, u.line {_base_where()}
                     AND u.symbol=? AND u.args_json LIKE ? LIMIT 5
@@ -294,17 +306,26 @@ def detect_outliers(ctx: Ctx) -> list[dict]:
     """)
     total_repos = ctx.db.scalar(
         "SELECT COUNT(*) FROM repos WHERE corpus='wild' AND uses_sdk=1") or 0
+    # Rare-symbol candidates: require a real foothold (used by more than a couple of
+    # repositories) so the list is "a few teams do this odd thing", not a dump of
+    # every one-off call in the corpus.
     for row in used:
+        if row["repos"] < 3:
+            continue
         ex = ctx.db.query(f"""SELECT u.record_id, u.repo_id, u.file_path, u.line
                               {_base_where()} AND u.symbol=? LIMIT 5""", (row["symbol"],))
         add("rare_symbol", f"{row['symbol']} used by only {row['repos']} repositories",
             row["repos"], total_repos, ex)
 
-    # 4. private/internal API usage
+    # 4. private/internal API usage.
+    # Joined against the catalog rather than pattern-matched: in SQL LIKE, "_" is
+    # a single-character wildcard, so a naive '%._%' matches essentially everything.
     private = ctx.db.query(f"""
         SELECT u.symbol, COUNT(DISTINCT u.repo_id) AS repos {_base_where()}
-        AND u.symbol LIKE '%._%' GROUP BY u.symbol
-    """)
+        AND u.symbol IN (SELECT public_path FROM symbols
+                         WHERE package = ? AND is_private = 1)
+        GROUP BY u.symbol
+    """, (ctx.cfg.package,))
     for row in private:
         add("private_api_usage",
             f"{row['symbol']} reaches into a private/internal path", row["repos"],
@@ -315,6 +336,7 @@ def detect_outliers(ctx: Ctx) -> list[dict]:
 
 
 def run_layer_a(ctx: Ctx) -> dict:
+    # Computes in_catalog and stale flags that every metric below depends on.
     staleness(ctx)
     metrics = {
         "versions": version_metrics(ctx),

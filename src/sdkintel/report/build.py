@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from pathlib import Path
 
 from ..analyze.layer_a import MIN_SUPPORT, wilson
@@ -76,7 +77,7 @@ def documented_vs_real(ctx: Ctx) -> dict:
         return {r["symbol"]: r["repos"] for r in ctx.db.query("""
             SELECT u.symbol, COUNT(DISTINCT u.repo_id) AS repos
             FROM usage_records u JOIN repos r ON r.repo_id = u.repo_id
-            WHERE r.corpus=? AND u.symbol IS NOT NULL
+            WHERE r.corpus=? AND u.symbol IS NOT NULL AND u.in_catalog=1
               AND u.resolution_confidence='certain' AND u.symbol_kind != 'import_only'
             GROUP BY u.symbol
         """, (corpus,))}
@@ -112,9 +113,7 @@ def honesty(ctx: Ctx) -> dict:
             "SELECT COUNT(*) FROM repos WHERE vendors_sdk=1") or 0,
         "stale_records": ctx.db.scalar(
             "SELECT COUNT(*) FROM usage_records WHERE stale=1") or 0,
-        "catalog_notes": ctx.db.query(
-            "SELECT DISTINCT detail FROM catalog_honesty WHERE package=?",
-            (ctx.cfg.package,)),
+        "catalog_notes": _catalog_notes(ctx),
         "authorship_note": (
             "Agent authorship is detected only from explicit markers (commit "
             "trailers and known agent bot identities). Most agent-written code "
@@ -123,6 +122,29 @@ def honesty(ctx: Ctx) -> dict:
             "lower bound. 'unknown' is reported as its own band and never "
             "folded into 'human'."),
     }
+
+
+def _catalog_notes(ctx: Ctx) -> list[dict]:
+    """One line per kind of limitation, not one per catalogued version."""
+    rows = ctx.db.query(
+        "SELECT detail FROM catalog_honesty WHERE package=?", (ctx.cfg.package,))
+    reexport_counts = []
+    others = []
+    for row in rows:
+        detail = row["detail"]
+        m = re.match(r"(\d+) external re-exports", detail or "")
+        if m:
+            reexport_counts.append(int(m.group(1)))
+        elif detail not in others:
+            others.append(detail)
+    notes = []
+    if reexport_counts:
+        notes.append({"detail":
+            f"{min(reexport_counts)}-{max(reexport_counts)} symbols per catalogued "
+            "version are re-exports of dependency types (typing, httpx). They are "
+            "not counted as this SDK's surface."})
+    notes.extend({"detail": d} for d in others)
+    return notes
 
 
 def build_report(ctx: Ctx, metrics: dict, findings: list, out_path: Path) -> Path:
@@ -135,7 +157,7 @@ def build_report(ctx: Ctx, metrics: dict, findings: list, out_path: Path) -> Pat
 
     repos = ctx.db.query("""
         SELECT COUNT(*) AS total,
-               SUM(CASE WHEN uses_sdk=1 THEN 1 ELSE 0 END) AS using,
+               SUM(CASE WHEN uses_sdk=1 THEN 1 ELSE 0 END) AS using_sdk,
                SUM(CASE WHEN clone_status='cloned' THEN 1 ELSE 0 END) AS cloned
         FROM repos WHERE corpus='wild'
     """)[0]

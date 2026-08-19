@@ -69,6 +69,7 @@ def build_catalog(ctx: Ctx) -> list[str]:
     chosen = choose_versions(releases, pinned)
     ctx.count("versions_catalogued", len(chosen))
 
+    ctx.db.execute("DELETE FROM catalog_honesty WHERE package=?", (package,))
     names = list(ctx.cfg.import_names)
     per_version: dict[str, dict] = {}
     for release in chosen:
@@ -121,6 +122,15 @@ def build_catalog(ctx: Ctx) -> list[str]:
             package, path, row["canonical_path"], row["kind"],
             int(bool(row["is_private"])), int(bool(row["is_type_only"])),
             row["params"], entry["introduced_in"], removed_in, entry["deprecated_in"]))
+
+    # Record which versions were actually catalogued. Symbol lifetimes are only
+    # meaningful relative to these; for a version we never opened we simply do
+    # not know whether a symbol existed, and must not claim otherwise.
+    ctx.db.execute("UPDATE releases SET surface_hash=NULL WHERE package=?", (package,))
+    for version in ordered:
+        ctx.db.execute(
+            "UPDATE releases SET surface_hash=? WHERE package=? AND version=?",
+            ("catalogued", package, version))
 
     ctx.db.execute("DELETE FROM symbols WHERE package=?", (package,))
     ctx.db.executemany(

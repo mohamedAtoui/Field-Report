@@ -8,3 +8,6 @@ out/
 *.sqlite-wal
 *.sqlite-shm
 .env
+out/*.sqlite*
+out/report-*.md
+!out/sample/

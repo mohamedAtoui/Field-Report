@@ -23,6 +23,10 @@ class GitError(RuntimeError):
     pass
 
 
+class PrefetchUnavailable(GitError):
+    """Batch prefetch was refused; reads fall back to slower lazy fetching."""
+
+
 def run(args: list[str], cwd: Path | None = None, timeout: int = 600,
         check: bool = True) -> str:
     proc = subprocess.run(
@@ -54,7 +58,29 @@ class Repo:
             return repo
         run(["clone", "--filter=blob:none", "--no-checkout", "--quiet", url, str(path)],
             timeout=timeout)
+        # Auto-gc kicks in mid-analysis, writes to stderr and can fail the command
+        # that triggered it. The cache is disposable; we repack deliberately instead.
+        run(["config", "gc.auto", "0"], cwd=path, check=False)
         return cls(path)
+
+    @classmethod
+    def clone_full(cls, url: str, path: Path, timeout: int = 900) -> "Repo":
+        """Full clone: the fallback when a server refuses batch blob fetches.
+
+        Lazy per-blob fetching would work but costs a network round trip per
+        file, and a silent grep timeout would then look like "this repo does not
+        use the SDK" - a wrong answer is worse than a slower clone.
+        """
+        import shutil
+
+        if path.exists():
+            shutil.rmtree(path, ignore_errors=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        run(["clone", "--no-checkout", "--quiet", url, str(path)], timeout=timeout)
+        run(["config", "gc.auto", "0"], cwd=path, check=False)
+        repo = cls(path)
+        repo._prefetched.add("*")
+        return repo
 
     def refresh(self, timeout: int = 300) -> None:
         run(["fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin"],
@@ -72,13 +98,18 @@ class Repo:
         return run(["rev-parse", "HEAD"], cwd=self.path).strip()
 
     def list_files(self, ref: str = "HEAD") -> list[tuple[str, str]]:
-        """(path, blob_sha) for every file at ref. Trees only - no blob fetch."""
-        out = run(["ls-tree", "-r", "--long", ref], cwd=self.path)
+        """(path, blob_sha) for every file at ref. Trees only - no blob fetch.
+
+        Note the absence of ``--long``: printing blob sizes forces a partial
+        clone to fetch every blob individually, which turns this call from
+        milliseconds into a timeout. Sizes are checked later, after a batch read.
+        """
+        out = run(["ls-tree", "-r", ref], cwd=self.path, timeout=300)
         rows = []
         for line in out.splitlines():
             meta, _, path = line.partition("\t")
             parts = meta.split()
-            if len(parts) >= 4 and parts[1] == "blob":
+            if len(parts) >= 3 and parts[1] == "blob":
                 rows.append((path, parts[2]))
         return rows
 
@@ -151,13 +182,21 @@ class Repo:
                    if line.startswith("?")]
         if missing:
             proc = subprocess.run(
+                # No --filter here: the whole point of this fetch is to GET blobs,
+                # and a blob filter tells the server to omit exactly what we ask for
+                # ("did not send all necessary objects").
                 ["git", "fetch", "origin", "--no-tags", "--no-write-fetch-head",
-                 "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                 "--recurse-submodules=no", "--stdin"],
                 cwd=str(self.path), input="\n".join(missing), capture_output=True,
                 text=True, timeout=600,
             )
             if proc.returncode != 0:
-                raise GitError(f"batch prefetch failed: {proc.stderr[:300]}")
+                # Some servers refuse to serve blobs by OID for objects that are
+                # not at a ref tip. Reads still work - git fetches each blob
+                # lazily on access - just slower. Degrade instead of dropping the
+                # repository, and let the caller record that it happened.
+                self._prefetched.update(paths)
+                raise PrefetchUnavailable(proc.stderr.strip()[:200])
         self._prefetched.update(paths)
         return len(missing)
 
@@ -233,7 +272,7 @@ class Repo:
 
     def blame_lines(self, path: str, lines: list[int]) -> dict[int, dict]:
         """Map line number -> {commit, authored_at}. Requires prefetch(path)."""
-        if path not in self._prefetched:
+        if path not in self._prefetched and "*" not in self._prefetched:
             raise GitError(f"blame without prefetch on {path} - would fetch blob-by-blob")
         if not lines:
             return {}

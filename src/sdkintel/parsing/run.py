@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 
 from ..pipeline import Ctx
-from ..retrieval.gitio import GitError, Repo
+from ..retrieval.gitio import GitError, PrefetchUnavailable, Repo
 from .path_class import classify_path
 from .python.extractor import SCHEMA_VERSION, extract
 from .python.notebooks import notebook_to_python
@@ -30,20 +30,25 @@ INSERT = (
 )
 
 
-def _sdk_method_names(ctx: Ctx) -> set[str]:
-    """Method names the SDK actually exposes.
+def _sdk_call_pairs(ctx: Ctx) -> set[str]:
+    """Distinctive resource+method pairs the SDK exposes, e.g. "users.get".
 
-    Used only to decide whether an unresolved receiver is worth recording as
-    unknown. Without it every list.append() in the corpus becomes a record.
+    Used only to decide whether a call with an unresolvable receiver is worth
+    recording as possible-but-unproven SDK usage.
     """
     rows = ctx.db.query(
         "SELECT public_path FROM symbols WHERE package=? AND kind='function'"
         " AND is_private=0 AND is_type_only=0", (ctx.cfg.package,))
-    return {r["public_path"].split(".")[-1] for r in rows}
+    pairs = set()
+    for row in rows:
+        parts = row["public_path"].split(".")
+        if len(parts) >= 2:
+            pairs.add(".".join(parts[-2:]))
+    return pairs
 
 
 def parse_repo(ctx: Ctx, repo_id: str, import_names: list[str],
-               method_names: set[str]) -> int:
+               call_pairs: set[str]) -> int:
     path = ctx.repo_dir(repo_id)
     if not path.exists():
         return 0
@@ -80,7 +85,7 @@ def parse_repo(ctx: Ctx, repo_id: str, import_names: list[str],
         cross = cross_module_bindings(source, repo_exports)
         recs, err = extract(source, import_names, repo_id=repo_id, file_path=fpath,
                             path_class=pclass or classify_path(fpath),
-                            cross_module=cross, sdk_method_names=method_names)
+                            cross_module=cross, sdk_call_pairs=call_pairs)
         if err:
             ctx.db.execute(
                 "UPDATE files SET parse_ok=0, parse_error=? WHERE repo_id=? AND path=?",
@@ -104,7 +109,10 @@ def parse_repo(ctx: Ctx, repo_id: str, import_names: list[str],
     blame: dict[tuple[str, int], dict] = {}
     file_dates: dict[str, tuple] = {}
     try:
-        repo.prefetch(list(by_file), history=True)
+        try:
+            repo.prefetch(list(by_file), history=True)
+        except PrefetchUnavailable:
+            ctx.count("history_degraded")
         for fpath, lines in by_file.items():
             file_dates[fpath] = repo.file_history(fpath)
             for line, info in repo.blame_lines(fpath, lines).items():
@@ -113,6 +121,11 @@ def parse_repo(ctx: Ctx, repo_id: str, import_names: list[str],
         ctx.issue(repo_id, "blame_unavailable", str(exc)[:300])
     except Exception as exc:
         ctx.issue(repo_id, "history_failed", str(exc)[:300])
+
+    # Re-parsing must replace this repo's records wholesale: an extractor change
+    # can stop producing a record, and INSERT OR REPLACE alone would leave the
+    # old row behind, quietly inflating every count that follows.
+    ctx.db.execute("DELETE FROM usage_records WHERE repo_id=?", (repo_id,))
 
     rows = []
     for rec in records:
@@ -134,14 +147,14 @@ def parse_repo(ctx: Ctx, repo_id: str, import_names: list[str],
 
 
 def parse_all(ctx: Ctx, import_names: list[str]) -> None:
-    method_names = _sdk_method_names(ctx)
-    ctx.count("sdk_method_names", len(method_names))
+    call_pairs = _sdk_call_pairs(ctx)
+    ctx.count("sdk_call_pairs", len(call_pairs))
     repos = ctx.db.query(
         "SELECT repo_id FROM repos WHERE clone_status='cloned' AND uses_sdk=1"
         " AND (vendors_sdk IS NULL OR vendors_sdk=0)")
     for i, row in enumerate(repos, 1):
         try:
-            n = parse_repo(ctx, row["repo_id"], import_names, method_names)
+            n = parse_repo(ctx, row["repo_id"], import_names, call_pairs)
             ctx.count("records", n)
             if n:
                 ctx.count("repos_with_records")

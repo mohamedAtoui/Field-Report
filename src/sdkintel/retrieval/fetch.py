@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..parsing.path_class import classify_path
 from ..pipeline import Ctx, now
-from .gitio import GitError, Repo
+from .gitio import GitError, PrefetchUnavailable, Repo
 
 MANIFESTS = (
     "requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile",
@@ -40,18 +40,15 @@ def _import_regex(import_names: list[str]) -> re.Pattern:
 
 
 def _is_vendored(path: str, import_names: list[str]) -> bool:
-    """A file that lives inside a copy of the SDK package tree."""
-    parts = path.split("/")
-    for name in import_names:
-        if name in parts[:-1] and any(
-            p in ("vendor", "vendored", "third_party", "_vendor", "site-packages", "libs")
-            for p in parts
-        ):
-            return True
-        # a top-level directory literally named like the SDK package
-        if parts[0] == name and len(parts) > 1:
-            return True
-    return False
+    """Does this file live inside a copy of the SDK's own package tree?
+
+    Any directory segment named like the import package means we are looking at
+    the SDK's source, not at somebody using it. Counting those files would report
+    the SDK's internal calls as user behaviour - thousands of calls to internal
+    helpers that no user ever wrote.
+    """
+    segments = path.split("/")[:-1]
+    return any(name in segments for name in import_names)
 
 
 def _retrieve_one(ctx: Ctx, row: dict, import_names: list[str]) -> dict:
@@ -79,8 +76,22 @@ def _retrieve_one(ctx: Ctx, row: dict, import_names: list[str]) -> dict:
     records = [(fpath, blob) for fpath, blob in files
                if fpath.endswith(CODE_SUFFIXES) or Path(fpath).name in MANIFESTS]
     # One batched fetch for HEAD contents of everything we might read.
+    degraded = False
     try:
         repo.prefetch([p for p, _ in records], history=False)
+    except PrefetchUnavailable:
+        # This server will not serve blobs by OID. Re-clone in full rather than
+        # limp along with lazy per-file fetches, which make grep unreliable.
+        degraded = True
+        try:
+            repo = Repo.clone_full(url, path)
+            head = repo.head()
+            files = repo.list_files(head)
+            records = [(f, b) for f, b in files
+                       if f.endswith(CODE_SUFFIXES) or Path(f).name in MANIFESTS]
+        except Exception as exc:
+            result["error"] = f"full clone fallback: {exc}"[:400]
+            return result
     except GitError as exc:
         result["error"] = f"prefetch: {exc}"[:400]
         return result
@@ -117,7 +128,7 @@ def _retrieve_one(ctx: Ctx, row: dict, import_names: list[str]) -> dict:
         rows.append((repo_id, fpath, blob, classify_path(fpath), int(touching), None, None))
 
     result.update(status="cloned", files=len(rows), sdk_files=sdk_files,
-                  head=head, vendored=vendored, rows=rows)
+                  head=head, vendored=vendored, rows=rows, degraded=degraded)
     return result
 
 
@@ -158,6 +169,10 @@ def retrieve(ctx: Ctx, import_names: list[str]) -> None:
                     " uses_sdk=?, vendors_sdk=? WHERE repo_id=?",
                     ("cloned", res["head"], now(), uses, int(res["vendored"]), repo_id))
                 ctx.count("cloned")
+                if res.get("degraded"):
+                    ctx.count("degraded_lazy_fetch")
+                    ctx.issue(repo_id, "prefetch_unavailable",
+                              "server refused batch blob fetch; used lazy reads")
                 ctx.count("uses_sdk" if uses else "declared_but_unused")
                 if res["vendored"]:
                     ctx.count("vendored_sdk_copy")

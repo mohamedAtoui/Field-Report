@@ -12,7 +12,7 @@ Generated {{ generated_at }} · run `{{ run_id }}`
 
 | | |
 |---|---|
-| Repositories analysed | {{ repos.total }} ({{ repos.cloned }} retrieved, {{ repos.using }} genuinely using the SDK) |
+| Repositories analysed | {{ repos.total }} ({{ repos.cloned }} retrieved, {{ repos.using_sdk }} genuinely using the SDK) |
 | Usage sites extracted | {{ honesty.records_total }} |
 | Latest release | `{{ metrics.versions.latest }}` |
 | Median releases behind | {{ metrics.versions.median_releases_behind if metrics.versions.median_releases_behind is not none else "not determinable" }} |
@@ -96,7 +96,7 @@ where the public API did not offer what someone needed:
 **`{{ entry.symbol }}`** — {{ entry.calls }} calls
 {% if entry.kwargs %}
 {% for name, stats in entry.kwargs.items() %}
-- `{{ name }}` set in {{ stats.n }} calls{% if stats.values %} (values: {% for v, n in stats.values.items() %}`{{ v }}`×{{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %}
+- `{{ name }}` set in {{ stats.n }} calls{% if stats.value_counts %} (values: {% for v, n in stats.value_counts.items() %}`{{ v }}`×{{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %}
 
 {% endfor %}
 {% endif %}

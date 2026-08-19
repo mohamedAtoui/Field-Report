@@ -95,7 +95,7 @@ def test_unannotated_parameter_is_never_guessed():
 from clerk_backend_api import Clerk
 def handler(client):
     client.users.get(user_id="u")
-""", sdk_method_names={"get"})
+""", sdk_call_pairs={"users.get"})
     resolved = [r for r in recs if r["symbol"] and r["symbol_kind"] == "method"]
     assert resolved == [], f"falsely attributed: {resolved}"
     unknown = [r for r in recs if r["receiver_resolution"] == "unknown"]
@@ -155,3 +155,32 @@ def test_syntax_error_is_reported_not_swallowed():
     recs, err = extract("def broken(:\n  pass", PKGS, repo_id="r",
                         file_path="f.py", path_class="executed")
     assert recs == [] and "SyntaxError" in err
+
+
+def test_method_results_are_not_treated_as_sdk_surface():
+    """A method returns data, not SDK surface.
+
+    Following attribute chains off a call result invents symbols that do not
+    exist in the SDK - e.g. Clerk.authenticate_request.payload.get - and they
+    then pollute coverage and 'never used' lists.
+    """
+    recs = run("""
+from clerk_backend_api import Clerk
+client = Clerk()
+state = client.authenticate_request(request, options)
+value = state.payload.get("sub")
+""", sdk_call_pairs={"payload.get"})
+    symbols = syms(recs)
+    assert "clerk_backend_api.Clerk.authenticate_request" in symbols
+    assert not any(".payload." in s for s in symbols), \
+        f"invented symbol from a call result: {symbols}"
+
+
+def test_constructor_results_still_resolve():
+    """The flip side: a constructor call really does yield SDK surface."""
+    recs = run("""
+from clerk_backend_api import Clerk
+client = Clerk()
+client.users.list()
+""")
+    assert "clerk_backend_api.Clerk.users.list" in syms(recs)

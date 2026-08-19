@@ -59,13 +59,38 @@ def parse_requirements(text: str) -> dict[str, str | None]:
     return out
 
 
+# TOML keys that are project metadata, not dependencies. Without this list a
+# regex-based read of pyproject.toml reports "name" and "description" as if they
+# were popular packages.
+_TOML_METADATA = {
+    "name", "version", "description", "readme", "license", "requires-python",
+    "authors", "maintainers", "keywords", "classifiers", "homepage", "repository",
+    "documentation", "packages", "include", "exclude", "build-backend", "requires",
+    "python", "urls", "scripts", "dynamic", "dependencies", "optional-dependencies",
+}
+
+
 def parse_pyproject(text: str) -> dict[str, str | None]:
-    """Dependencies from PEP 621 and poetry sections, without a toml dependency."""
+    """Dependencies from PEP 621 and poetry sections, without a toml dependency.
+
+    Only the [project.dependencies] / [tool.poetry.dependencies] regions are read;
+    scanning the whole file picks up metadata keys as if they were packages.
+    """
     out: dict[str, str | None] = {}
-    for m in re.finditer(r'"([A-Za-z0-9._-]+)\s*([<>=!~][^"]*)?"', text):
-        out.setdefault(_norm(m.group(1)), (m.group(2) or "").replace(" ", "") or None)
-    for m in re.finditer(r'^\s*([A-Za-z0-9._-]+)\s*=\s*"([^"]+)"', text, re.M):
-        out.setdefault(_norm(m.group(1)), m.group(2))
+    regions = re.findall(
+        r"(?:^|\n)\s*(?:dependencies\s*=\s*\[|\[[^\]]*dependencies[^\]]*\])(.*?)"
+        r"(?=\n\s*\[|\Z)", text, re.S)
+    for region in regions or [text]:
+        for m in re.finditer(r'"([A-Za-z0-9._-]+)\s*([<>=!~][^"]*)?"', region):
+            name = _norm(m.group(1))
+            if name in _TOML_METADATA or name.replace(".", "").isdigit():
+                continue
+            out.setdefault(name, (m.group(2) or "").replace(" ", "") or None)
+        for m in re.finditer(r'^\s*([A-Za-z0-9._-]+)\s*=\s*"([^"]+)"', region, re.M):
+            name = _norm(m.group(1))
+            if name in _TOML_METADATA:
+                continue
+            out.setdefault(name, m.group(2))
     return out
 
 

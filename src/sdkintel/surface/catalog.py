@@ -102,6 +102,22 @@ def _is_public(name: str) -> bool:
     return not name.startswith("_")
 
 
+TYPE_MODULE_HINTS = (".models.", ".types.", ".model.")
+
+
+def _is_type_only(public_path: str, canonical_path: str) -> bool:
+    """Generated request/response models, wherever they are re-exported from.
+
+    Checking the public path alone misses them: SDKs commonly re-export every
+    model at top level, which would inflate the coverage denominator with
+    thousands of data classes nobody calls directly.
+    """
+    for path in (public_path, canonical_path or ""):
+        if any(hint in path for hint in TYPE_MODULE_HINTS):
+            return True
+    return False
+
+
 def _members(obj):
     try:
         return dict(obj.members)
@@ -207,13 +223,14 @@ def walk_symbols(module, package: str, unresolved: list | None = None) -> list[d
             elif kind == "class":
                 rows.append({"public_path": child_path, "canonical_path": canonical,
                              "kind": "class", "is_private": private,
-                             "is_type_only": ".models." in child_path or ".types." in child_path,
+                             "is_type_only": _is_type_only(child_path, canonical),
                              "params": None, "deprecated": _deprecated(member)})
                 stack.append((member, child_path))
             elif kind in ("function", "method"):
                 rows.append({"public_path": child_path, "canonical_path": canonical,
                              "kind": "function", "is_private": private,
-                             "is_type_only": False, "params": _params(member),
+                             "is_type_only": _is_type_only(child_path, canonical),
+                             "params": _params(member),
                              "deprecated": _deprecated(member)})
             elif kind == "attribute":
                 rows.append({"public_path": child_path, "canonical_path": canonical,

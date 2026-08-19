@@ -163,6 +163,12 @@ def _annotation_path(node, aliases: dict) -> str | None:
     return _resolve_chain(chain, aliases)
 
 
+def _is_constructor_path(path: str) -> bool:
+    """A path whose last segment names a class, i.e. calling it builds an object."""
+    last = path.split(".")[-1]
+    return bool(last) and last[0].isupper()
+
+
 def _resolve_chain(chain: list[str], aliases: dict) -> str | None:
     base = aliases.get(chain[0])
     if not base:
@@ -181,7 +187,10 @@ def _resolve_expr(node, aliases: dict, factories: dict) -> str | None:
             if chain[0] in factories and len(chain) == 1:
                 return factories[chain[0]]
             resolved = _resolve_chain(chain, aliases)
-            if resolved:
+            # Only a constructor call yields something that is itself SDK surface.
+            # A method call returns data: following attribute chains off it would
+            # invent symbols that do not exist (Clerk.authenticate_request.payload.get).
+            if resolved and _is_constructor_path(resolved):
                 return resolved
         return None
     if isinstance(node, ast.Await):
@@ -428,14 +437,19 @@ class Extractor(ast.NodeVisitor):
     def _chain_is_suspicious(self, chain: list[str]) -> bool:
         """Only record unknown-receiver calls that plausibly relate to the SDK.
 
-        Without this every ``x.append(...)`` in the repo becomes a record. We keep
-        chains whose method name is one the SDK actually exposes; that set is
-        supplied by the caller through ``self.sdk_method_names`` when available.
+        Matching on a bare method name is far too loose: ``get``, ``list`` and
+        ``create`` are the most common method names in any codebase, so every
+        ``response.get(...)`` would be logged as unresolved SDK usage and make the
+        honesty numbers meaningless.
+
+        Instead we require a distinctive resource+method pair the SDK actually
+        exposes - ``users.get``, ``sessions.verify`` - which is specific enough to
+        be worth reporting as "this might be SDK usage we could not resolve".
         """
-        names = getattr(self, "sdk_method_names", None)
-        if not names:
+        pairs = getattr(self, "sdk_call_pairs", None)
+        if not pairs or len(chain) < 3:
             return False
-        return chain[-1] in names
+        return ".".join(chain[-2:]) in pairs
 
     def _args(self, node: ast.Call) -> list[dict]:
         out = []
@@ -503,7 +517,7 @@ def index_module(source: str, packages: list[str]) -> ModuleIndex | None:
 
 def extract(source: str, packages: list[str], *, repo_id: str, file_path: str,
             path_class: str, cross_module: dict | None = None,
-            sdk_method_names: set | None = None,
+            sdk_call_pairs: set | None = None,
             cell_index: int | None = None) -> tuple[list[dict], str | None]:
     """Extract usage records from one Python source file.
 
@@ -527,7 +541,7 @@ def extract(source: str, packages: list[str], *, repo_id: str, file_path: str,
     ex = Extractor(packages, idx, repo_id=repo_id, file_path=file_path,
                    path_class=path_class, cross_module=cross_module,
                    cell_index=cell_index)
-    ex.sdk_method_names = sdk_method_names or set()
+    ex.sdk_call_pairs = sdk_call_pairs or set()
     try:
         ex.visit(tree)
     except RecursionError:
