@@ -1,0 +1,88 @@
+# Agent authorship fingerprints - DATA, not code.
+#
+# Every entry is dated and carries how it was verified, because these strings
+# drift: Claude's trailer has had at least three shapes, and VS Code flipped its
+# Copilot co-author default twice in three weeks during 2026.
+#
+# Only hard, deterministic evidence lives here. Absence of a marker is evidence
+# of NOTHING - most agent-written code carries no marker at all, and stripping
+# is more common in exactly the professional repositories a buyer cares about.
+# That is why the report says "marked-agent vs unmarked", never "AI vs human".
+version: "2026-08-19"
+
+trailers:
+  - tool: claude-code
+    pattern: 'Co-Authored-By:\s*Claude\b.*<noreply@anthropic\.com>'
+    note: "format varies by release; may carry a model name"
+  - tool: claude-code
+    pattern: 'Generated with \[Claude Code\]|🤖 Generated with Claude Code'
+  - tool: cursor
+    pattern: 'Co-authored-by:\s*Cursor\s*<cursoragent@cursor\.com>'
+    note: "default ON; enterprise admins can disable org-wide"
+  - tool: github-copilot
+    pattern: 'Co-authored-by:\s*Copilot\s*<[^>]*Copilot@users\.noreply\.github\.com>'
+  - tool: github-copilot
+    pattern: 'Co-authored-by:\s*Copilot\s*<copilot@github\.com>'
+    note: "VS Code git.addAICoAuthor; default reverted to off in 1.119 (May 2026)"
+  - tool: openai-codex
+    pattern: 'Co-authored-by:\s*Codex\s*<noreply@openai\.com>'
+  - tool: aider
+    pattern: '^aider:|\(aider\)'
+  - tool: openhands
+    pattern: 'openhands@all-hands\.dev'
+  - tool: devin
+    pattern: 'devin-ai-integration\[bot\]'
+  - tool: jules
+    pattern: 'google-labs-jules\[bot\]'
+  - tool: amp
+    pattern: 'Amp-Thread:\s*https?://'
+
+# Committer/author identities. Signed bot commits are the strongest signal
+# available; an unsigned commit merely claiming a bot name proves little.
+bot_identities:
+  - tool: github-copilot
+    match: 'copilot-swe-agent\[bot\]|Copilot@users\.noreply\.github\.com'
+  - tool: devin
+    match: 'devin-ai-integration\[bot\]'
+  - tool: jules
+    match: 'google-labs-jules\[bot\]'
+  - tool: openhands
+    match: 'openhands@all-hands\.dev'
+  - tool: cursor
+    match: 'cursoragent@cursor\.com'
+  - tool: amazon-q
+    match: 'amazon-q-developer'
+  - tool: aider
+    match: '\(aider\)'
+
+# Automation that is NOT an AI coding agent. Without this list these bots would
+# dominate the agent class and make the whole dimension meaningless.
+not_agents:
+  - 'dependabot(\[bot\])?'
+  - 'renovate(\[bot\])?'
+  - 'github-actions(\[bot\])?'
+  - 'pre-commit-ci(\[bot\])?'
+  - 'greenkeeper(\[bot\])?'
+  - 'snyk-bot'
+  - 'imgbot(\[bot\])?'
+  - 'allcontributors(\[bot\])?'
+  - 'semantic-release-bot'
+  - 'codecov(\[bot\])?'
+
+# Commits older than this could not have been written by a coding agent.
+# This is the only signal that can produce likely_human, and on SDKs released
+# after 2023 it will label almost nothing - which the report states plainly.
+date_gates:
+  agent_era_start: "2023-01-01"
+
+# Repo-level artifacts: evidence that agents are USED in the repo. They are
+# reported as their own dimension and never move an individual commit's label.
+repo_artifacts:
+  - CLAUDE.md
+  - AGENTS.md
+  - .cursorrules
+  - .windsurfrules
+  - .clinerules
+  - GEMINI.md
+  - .github/copilot-instructions.md
+  - .aider.conf.yml

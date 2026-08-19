@@ -1,0 +1,310 @@
+# SDK Usage Intelligence — `{{ package }}`
+
+Generated {{ generated_at }} · run `{{ run_id }}`
+
+> How this was built: public repositories that depend on `{{ package }}` were cloned,
+> every place the SDK is called was extracted statically, and each usage was tied to
+> the SDK version the repository pins, the commit that introduced it, and the kind of
+> file it lives in. Nothing was executed. Where the system could not determine
+> something it says so rather than guessing — see **What this report cannot tell you**.
+
+## At a glance
+
+| | |
+|---|---|
+| Repositories analysed | {{ repos.total }} ({{ repos.cloned }} retrieved, {{ repos.using }} genuinely using the SDK) |
+| Usage sites extracted | {{ honesty.records_total }} |
+| Latest release | `{{ metrics.versions.latest }}` |
+| Median releases behind | {{ metrics.versions.median_releases_behind if metrics.versions.median_releases_behind is not none else "not determinable" }} |
+| API surface used | {{ metrics.coverage.used_count }} of {{ metrics.coverage.surface_total }} public callables |
+| Rule findings | {{ findings|length }} |
+| Outlier candidates for review | {{ outliers|length }} |
+
+---
+
+## 1. Which versions are people on
+
+{% if metrics.versions.distribution %}
+| Version | Repos | Releases behind | How the version was determined |
+|---|---:|---:|---|
+{% for row in metrics.versions.distribution %}
+| {{ row.version or "_not determinable_" }} | {{ row.repos }} | {{ row.releases_behind if row.releases_behind is not none else "—" }} | {{ row.resolution }} |
+{% endfor %}
+
+{% if metrics.versions.indeterminate_repos %}
+**{{ metrics.versions.indeterminate_repos }} repositories pin no resolvable version.** They declare a
+range with no lockfile, so their exact version is unknowable from the repository alone.
+They are excluded from every version-conditioned conclusion rather than assumed to be on
+the latest release.
+{% endif %}
+{% else %}
+_No version data._
+{% endif %}
+
+## 2. What the surface coverage looks like
+
+{{ metrics.coverage.used_count }} of {{ metrics.coverage.surface_total }} public callables and resources are used
+anywhere in this corpus. {{ metrics.coverage.type_only_excluded }} generated request/response model classes are
+excluded from the denominator — counting them would make coverage look tiny for reasons
+that tell you nothing about your API design.
+
+### Most used
+
+| Symbol | Repos | Calls |
+|---|---:|---:|
+{% for row in metrics.coverage.used[:20] %}
+| `{{ row.symbol }}` | {{ row.repos }} | {{ row.calls }} |
+{% endfor %}
+
+### Never touched by anyone
+
+{% if metrics.coverage.never_used %}
+{{ metrics.coverage.never_used|length }} public callables have no usage anywhere in this corpus.
+{% if metrics.coverage.never_used|length <= 60 %}
+{% for sym in metrics.coverage.never_used %}
+- `{{ sym }}`
+{% endfor %}
+{% else %}
+First 60:
+{% for sym in metrics.coverage.never_used[:60] %}
+- `{{ sym }}`
+{% endfor %}
+{% endif %}
+
+This is the list to read before deprecating anything, and the list to read when deciding
+what needs better documentation.
+{% else %}
+_Every public callable is used somewhere._
+{% endif %}
+
+{% if metrics.coverage.private_usage %}
+### Reaching into internals
+
+{{ metrics.coverage.private_usage|length }} private/internal paths are used by real repositories. Each is a place
+where the public API did not offer what someone needed:
+
+{% for row in metrics.coverage.private_usage[:15] %}
+- `{{ row.symbol }}` — {{ row.repos }} repositor{{ "y" if row.repos == 1 else "ies" }}
+{% endfor %}
+{% endif %}
+
+## 3. How people actually call it
+
+### Arguments and defaults
+
+{% for entry in metrics.arguments[:12] %}
+**`{{ entry.symbol }}`** — {{ entry.calls }} calls
+{% if entry.kwargs %}
+{% for name, stats in entry.kwargs.items() %}
+- `{{ name }}` set in {{ stats.n }} calls{% if stats.values %} (values: {% for v, n in stats.values.items() %}`{{ v }}`×{{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %}
+
+{% endfor %}
+{% endif %}
+{% if entry.never_overridden %}
+- _Never overridden by anyone:_ {% for p in entry.never_overridden[:12] %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}
+
+{% endif %}
+
+{% endfor %}
+
+### Workflows — what gets used together
+
+{% if metrics.co_occurrence %}
+| Used together | Repos |
+|---|---:|
+{% for row in metrics.co_occurrence %}
+| `{{ row.a }}` + `{{ row.b }}` | {{ row.repos }} |
+{% endfor %}
+{% else %}
+_Not enough co-occurrence to report (minimum support {{ min_support }})._
+{% endif %}
+
+### Shape of the calling code
+
+| Pattern | Share of usage sites |
+|---|---|
+| Asynchronous | {{ metrics.context.async }} / {{ metrics.context.total }} ({{ metrics.context.async|pct(metrics.context.total) }}) |
+| Inside a loop | {{ metrics.context.in_loop }} / {{ metrics.context.total }} ({{ metrics.context.in_loop|pct(metrics.context.total) }}) |
+| Handles SDK exceptions specifically | {{ metrics.context.error_handled }} / {{ metrics.context.total }} ({{ metrics.context.error_handled|pct(metrics.context.total) }}) |
+| Catches broad `Exception` only | {{ metrics.context.broad_except }} / {{ metrics.context.total }} ({{ metrics.context.broad_except|pct(metrics.context.total) }}) |
+| Wrapped in external retry logic | {{ metrics.context.retry_wrapped }} / {{ metrics.context.total }} ({{ metrics.context.retry_wrapped|pct(metrics.context.total) }}) |
+| In a concurrent construct | {{ metrics.context.concurrent }} / {{ metrics.context.total }} ({{ metrics.context.concurrent|pct(metrics.context.total) }}) |
+| Client created at module level | {{ metrics.context.module_level_client }} / {{ metrics.context.total }} ({{ metrics.context.module_level_client|pct(metrics.context.total) }}) |
+
+## 4. Documented usage versus real usage
+
+{% if docs.available %}
+{% if docs.documented_only %}
+**In your examples, absent from the wild** ({{ docs.documented_only|length }}): these are patterns you
+document that nobody has adopted.
+{% for sym in docs.documented_only[:20] %}
+- `{{ sym }}`
+{% endfor %}
+{% endif %}
+
+{% if docs.wild_only %}
+**In the wild, absent from your examples** ({{ docs.wild_only|length }}): people worked these out
+without your help. Each is a documentation gap.
+{% for sym in docs.wild_only %}
+- `{{ sym }}`
+{% endfor %}
+{% endif %}
+{% else %}
+_No official example corpus was configured, so documented-versus-real cannot be computed.
+Add the SDK's examples repository to `examples_repos` in the run config._
+{% endif %}
+
+## 5. The three mandatory slices
+
+Every number above is an aggregate. These three splits are shown always, because
+omitting any of them makes the aggregate misleading.
+
+### By SDK version
+| Version | Usage sites | Repos |
+|---|---:|---:|
+{% for row in slices.by_version %}
+| {{ row.bucket }} | {{ row.records }} | {{ row.repos }} |
+{% endfor %}
+
+### By authorship
+| Authorship | Usage sites | Repos |
+|---|---:|---:|
+{% for row in slices.by_authorship %}
+| {{ row.bucket }} | {{ row.records }} | {{ row.repos }} |
+{% endfor %}
+
+{{ honesty.authorship_note }}
+
+### By path class (executed versus peripheral)
+| Path class | Usage sites | Repos |
+|---|---:|---:|
+{% for row in slices.by_path_class %}
+| {{ row.bucket }} | {{ row.records }} | {{ row.repos }} |
+{% endfor %}
+
+## 6. Trend — when surviving usage was introduced
+
+{% if trends %}
+| Quarter | Usage sites introduced | Repos |
+|---|---:|---:|
+{% for row in trends %}
+| {{ row.year }} {{ row.quarter }} | {{ row.records }} | {{ row.repos }} |
+{% endfor %}
+
+These are **surviving-code trends**: they show when code that still exists today was
+written. Usage that was added and later removed does not appear, so a decline means
+"less new adoption in surviving code", not necessarily abandonment.
+{% else %}
+_No introduction dates available._
+{% endif %}
+
+## 7. Who these users are
+
+| Seriousness tier | Repos |
+|---|---:|
+{% for row in tiers %}
+| {{ row.tier }} | {{ row.repos }} |
+{% endfor %}
+
+Tiers are scored from stars, contributor count, commit activity, and the presence of
+tests, CI and deployment configuration. The thresholds are in `dimensions/profile.py`
+and deliberately simple, so you can disagree with them explicitly.
+
+{% if frameworks %}
+**Frameworks present:** {% for name, n in frameworks %}{{ name }} ({{ n }}){{ ", " if not loop.last }}{% endfor %}
+{% endif %}
+
+{% if co_deps %}
+**Most common co-installed packages:** {% for name, n in co_deps %}{{ name }} ({{ n }}){{ ", " if not loop.last }}{% endfor %}
+
+These are raw frequencies with no interpretation. Which of them are competitors,
+complements or wrappers is SDK-specific knowledge that belongs in your rule pack, not
+in the engine.
+{% endif %}
+
+## 8. Findings
+
+{% if findings %}
+{% for f in findings %}
+### {{ loop.index }}. {{ f[6] }}
+
+- **Severity:** {{ f[4] }} · **Confidence:** {{ f[5] }}
+- **Occurrences:** {{ f[11] }} across {{ f[12] }} repositories
+- **What to change:** {{ f[8] or "not specified" }}
+
+{{ f[7] }}
+
+{% endfor %}
+{% else %}
+_No rule pack was applied, so there are no rule-based findings. Everything above was
+produced without any SDK-specific configuration._
+
+Findings come from a rule pack: a YAML file describing what correct use of **this** SDK
+means. The intended way to write one is not from a blank page — it is to review the
+outlier candidates below and label the ones that are actually wrong.
+{% endif %}
+
+## 9. Outlier candidates — for review, not conclusions
+
+These are statistically unusual patterns. **They are not findings.** Pattern-mining
+misuse detectors that treat "unusual" as "wrong" achieve 0–11% precision in the
+published literature, which is why nothing here is reported as a defect until a human
+labels it. Label the ones that are genuinely wrong and each becomes a rule.
+
+{% if outliers %}
+| Pattern | Occurrences | Share | 95% interval |
+|---|---:|---:|---|
+{% for o in outliers %}
+| {{ o.description }} | {{ o.support_n }} / {{ o.total_n }} | {{ "%.1f"|format(o.share * 100) }}% | {{ "%.1f"|format(o.ci_low * 100) }}–{{ "%.1f"|format(o.ci_high * 100) }}% |
+{% endfor %}
+
+Review them with `sdkintel outliers list`, label with `sdkintel outliers label <id> wrong`,
+and generate a draft rule with `sdkintel rules scaffold <id>`.
+{% else %}
+_No outliers cleared the minimum support threshold ({{ min_support }} observations)._
+{% endif %}
+
+---
+
+## What this report cannot tell you
+
+Honesty section. Every limitation below is measured, not estimated.
+
+- **Receiver resolution.** {{ honesty.records_total }} usage sites were extracted.
+  {% for kind, n in honesty.resolution.items() %}`{{ kind }}`: {{ n }}{{ ", " if not loop.last }}{% endfor %}.
+  Only `certain` records are used for conclusions. {{ honesty.unresolved_pct }} could not be
+  proven to belong to this SDK — usually a client passed in without a type annotation —
+  and are counted but never attributed.
+- **Parsing.** {{ honesty.files_parsed }} files parsed, {{ honesty.parse_failures }} failed to parse and are
+  excluded (they are counted here rather than silently dropped).
+- **Version certainty.** {{ honesty.version_indeterminate }} repositories have no resolvable SDK version.
+- **Declared but unused.** {{ honesty.declared_but_unused }} repositories list the SDK as a dependency but never
+  import it. They are excluded from usage metrics.
+- **Retrieval.** {{ honesty.clone_failures }} repositories could not be retrieved.
+  {{ honesty.vendored }} vendor a copy of the SDK itself and are excluded, since the SDK's own
+  internal calls are not user code.
+- **Stale usage.** {{ honesty.stale_records }} usage sites reference symbols that do not exist in the
+  version the repository pins. These are reported as stale or unexecuted code, never as
+  misuse — code that crashes on first run gets fixed before it reaches a public
+  repository, so it says nothing about how your SDK is understood.
+- **Authorship.** {{ honesty.authorship_note }}
+- **Trends** are surviving-code trends (see section 6).
+- **Documented usage** means the SDK's official example corpus, not its prose
+  documentation. Workflows described only in guides are invisible to section 4.
+- **Wrapper-mediated usage** is not counted: if someone calls your SDK through a
+  framework integration, only direct calls appear here.
+{% for note in honesty.catalog_notes %}
+- **Surface catalog:** {{ note.detail }}
+{% endfor %}
+
+{% if issues %}
+### Problems encountered during this run
+
+| Kind | Count |
+|---|---:|
+{% for row in issues %}
+| {{ row.kind }} | {{ row.n }} |
+{% endfor %}
+
+Full detail: `SELECT * FROM issues WHERE run_id = '{{ run_id }}'`.
+{% endif %}

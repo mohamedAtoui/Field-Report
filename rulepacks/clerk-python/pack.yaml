@@ -1,0 +1,161 @@
+schema: rulepack/v1
+
+# What "correct" means for clerk-backend-api.
+#
+# This file is the ONLY place that knows anything about Clerk. The engine has
+# never heard of it. Supporting another SDK means writing another one of these,
+# not touching any code.
+#
+# Every rule follows the same discipline:
+#   * it fires on code that RUNS FINE and is still wrong - code that crashes on
+#     first execution gets fixed before it reaches a public repo, so it tells the
+#     SDK owner nothing
+#   * it carries evidence: a source of truth plus a QUOTE, because doc URLs rot
+#   * it is version-conditioned where the truth is version-dependent
+#   * it is rejected automatically if it fires on Clerk's own example code,
+#     unless it declares a waiver saying why (see the no-jwt-key rule)
+
+pack:
+  sdk: clerk-backend-api
+  registry: pypi
+  language: python
+  version: 0.1.0
+  sources_of_truth:
+    - "https://github.com/clerk/clerk-sdk-python (SDK source, v7.0.0)"
+    - "https://github.com/clerk/clerk-sdk-python/blob/main/README.md"
+  validation_corpus: "clerk/clerk-sdk-python"
+
+rules:
+  # ---------------------------------------------------------------------------
+  - id: clerk.authenticate-request-without-authorized-parties
+    title: authenticate_request without authorized_parties accepts tokens from any origin
+    severity: dangerous
+    confidence: high
+    status: active
+    applies:
+      symbols: ["Clerk.authenticate_request", "Clerk.authenticate_request_async"]
+      path_class: [executed]
+    match:
+      all:
+        - {field: call.kwargs.authorized_parties, op: absent}
+    finding:
+      message: >-
+        This call verifies a session token but does not restrict which origins may
+        present it. The signature check still passes, so everything works in
+        development and in production - which is exactly why this is easy to miss.
+        A token issued for one origin is accepted when replayed from another.
+      suggested_owner_action: api_change
+      evidence:
+        - kind: source
+          url: "clerk_backend_api/security/authenticaterequest.py:327 (v7.0.0)"
+          quote: "authorized_parties (Optional[List[str]]): An allowlist of origins to verify against."
+          retrieved_at: "2026-08-19"
+      why_it_matters: >-
+        The parameter is optional, defaults to None, and omitting it produces no
+        warning at runtime. Consider requiring it, or emitting a warning when it is
+        absent outside development.
+    provenance:
+      origin: manual
+      author: sdkintel
+    validation:
+      must_not_fire_on: official_examples
+
+  # ---------------------------------------------------------------------------
+  - id: clerk.deprecated-clients-endpoint
+    title: Use of an endpoint the SDK marks as deprecated
+    severity: advisory
+    confidence: high
+    status: active
+    applies:
+      symbols: ["Clerk.clients.list", "Clerk.clients.verify"]
+    match:
+      all:
+        - {field: call.symbol, op: exists}
+    finding:
+      message: >-
+        This endpoint is documented in the SDK source as being deprecated and slated
+        for removal. It still works today, so nothing signals the problem until the
+        removal lands.
+      suggested_owner_action: error_message
+      evidence:
+        - kind: source
+          url: "clerk_backend_api/clients.py:31 (v7.0.0)"
+          quote: "Warning: the endpoint is being deprecated and will be removed in future versions."
+          retrieved_at: "2026-08-19"
+      why_it_matters: >-
+        The deprecation exists only in a docstring. A runtime DeprecationWarning
+        would reach the people who are actually calling it.
+    provenance:
+      origin: manual
+      author: sdkintel
+    validation:
+      must_not_fire_on: official_examples
+
+  # ---------------------------------------------------------------------------
+  - id: clerk.hardcoded-secret-key
+    title: Clerk secret key written as a literal in source
+    severity: dangerous
+    confidence: high
+    status: active
+    applies:
+      symbols: ["Clerk"]
+      path_class: [executed]
+    match:
+      all:
+        - {field: call.kwargs.bearer_auth, op: matches, value: "^sk_"}
+    finding:
+      message: >-
+        A Clerk secret key appears as a string literal in committed source. The code
+        runs correctly, which is the whole problem: nothing fails, and the key is in
+        the repository's history forever.
+      suggested_owner_action: docs
+      evidence:
+        - kind: source
+          url: "https://github.com/clerk/clerk-sdk-python/blob/main/README.md"
+          quote: "To authenticate with the API the `bearer_auth` parameter must be set when initializing the SDK client instance."
+          retrieved_at: "2026-08-19"
+      why_it_matters: >-
+        The README example passes the key inline as a literal. Showing
+        os.environ["CLERK_SECRET_KEY"] in the primary example would make the safe
+        path the default one people copy.
+    provenance:
+      origin: manual
+      author: sdkintel
+    validation:
+      must_not_fire_on: official_examples
+
+  # ---------------------------------------------------------------------------
+  - id: clerk.authenticate-request-without-jwt-key
+    title: Session verification makes a network call on every request
+    severity: advisory
+    confidence: medium
+    status: active
+    applies:
+      symbols: ["Clerk.authenticate_request", "Clerk.authenticate_request_async"]
+      path_class: [executed]
+    match:
+      all:
+        - {field: call.kwargs.jwt_key, op: absent}
+    finding:
+      message: >-
+        Without jwt_key this verification fetches the JWKS over the network instead of
+        verifying locally. It is correct, just slower - a latency cost on every
+        authenticated request that never shows up as an error.
+      suggested_owner_action: docs
+      evidence:
+        - kind: source
+          url: "clerk_backend_api/sdk.py:385 (v7.0.0)"
+          quote: "Authenticates the session token. Networkless if the options.jwt_key is provided. Otherwise, performs a network call to retrieve the JWKS from Clerk's Backend API."
+          retrieved_at: "2026-08-19"
+      why_it_matters: >-
+        The faster path exists but is opt-in and undocumented outside a docstring.
+    provenance:
+      origin: manual
+      author: sdkintel
+    # Absence-of-optimisation rules legitimately fire on sample code, which omits
+    # tuning for brevity. Waived, restricted to executed paths, capped at advisory.
+    validation:
+      gate: waived
+      reason: >-
+        Official examples deliberately omit performance tuning; firing there is
+        expected and does not indicate a broken rule.

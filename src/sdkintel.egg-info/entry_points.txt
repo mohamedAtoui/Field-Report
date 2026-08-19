@@ -1,0 +1,2 @@
+[console_scripts]
+sdkintel = sdkintel.cli:main
