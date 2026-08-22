@@ -41,6 +41,10 @@ class Repo:
         self.repo = repo
         self.path = clone_path(repo)
         self._prefetched: set[str] = set()
+        # True when a batched prefetch failed, so later reads are falling back to
+        # one-blob-at-a-time fetching. Slow, and worth reporting rather than
+        # letting it look like a normal run.
+        self.degraded = False
 
     @property
     def exists(self) -> bool:
@@ -78,9 +82,10 @@ class Repo:
             args = ["rev-list", "--objects", "--missing=print", "--max-count=1", "HEAD"]
         args += ["--", *wanted]
         try:
-            listing = _run(args, cwd=self.path)
-        except GitError:
-            return                       # nothing missing, or an unusual repo
+            listing = _run(args, cwd=self.path, timeout=600)
+        except (GitError, subprocess.TimeoutExpired):
+            self.degraded = True         # reads will fall back to lazy fetching
+            return
         missing = [line[1:].split()[0] for line in listing.splitlines()
                    if line.startswith("?")]
         if missing:
@@ -89,7 +94,8 @@ class Repo:
                  "--filter=blob:none", "--stdin"],
                 cwd=self.path, input="\n".join(missing), capture_output=True, text=True)
             if proc.returncode != 0:
-                return                   # degrade to lazy fetching rather than fail
+                self.degraded = True     # degrade to lazy fetching rather than fail
+                return
         self._prefetched.update(wanted)
 
     def read(self, path: str, ref: str = "HEAD") -> str | None:
@@ -98,18 +104,36 @@ class Repo:
         except (GitError, subprocess.TimeoutExpired):
             return None
 
-    def grep_files(self, pattern: str, ref: str = "HEAD") -> set[str]:
-        """Which files match, without reading them all. Needs the blobs, so
-        callers prefetch first."""
+    def grep_files(self, pattern: str, ref: str = "HEAD",
+                   pathspec: str = "*.py") -> tuple[set[str], str]:
+        """Which files match. Returns (files, error).
+
+        The error is the whole point. Previously a timeout and "nothing matched"
+        both returned an empty set, so a repository that was merely slow was
+        silently recorded as not using the library at all - which is how a fast
+        parallel run quietly lost thirteen repositories that the slow local run
+        had found. The two cases must be distinguishable.
+
+        The pathspec keeps this to source files: an import line inside a README
+        or a notebook is not a call site, and feeding one to a Python parser only
+        produces a confusing syntax error.
+        """
         try:
-            out = _run(["grep", "-l", "-E", pattern, ref], cwd=self.path, timeout=120)
-        except (GitError, subprocess.TimeoutExpired):
-            return set()
+            proc = subprocess.run(
+                ["git", "grep", "-l", "-E", pattern, ref, "--", pathspec],
+                cwd=self.path, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            return set(), "git grep timed out"
+        # 0 = matches found, 1 = nothing matched (not an error), 2+ = real failure.
+        if proc.returncode == 1:
+            return set(), ""
+        if proc.returncode != 0:
+            return set(), (proc.stderr or "git grep failed").strip()[:200]
         found = set()
-        for line in out.splitlines():
+        for line in proc.stdout.splitlines():
             if ":" in line:
                 found.add(line.split(":", 1)[1])
-        return found
+        return found, ""
 
     def blame(self, path: str, lines: list[int]) -> dict[int, str]:
         """line number -> commit sha. Prefetch history for `path` first."""

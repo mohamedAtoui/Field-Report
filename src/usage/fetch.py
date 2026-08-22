@@ -38,7 +38,8 @@ def _is_vendored(path: str, import_names: list[str]) -> bool:
 
 def _one(repo_name: str, cfg: Config, import_names: list[str]) -> dict:
     result = {"repo": repo_name, "status": "failed", "sha": None,
-              "imports": 0, "vendored": 0, "files": [], "error": "", "mb": 0.0}
+              "imports": 0, "vendored": 0, "files": [], "error": "", "mb": 0.0,
+              "degraded": 0}
     repo = Repo(repo_name)
     try:
         if not repo.exists:
@@ -60,11 +61,17 @@ def _one(repo_name: str, cfg: Config, import_names: list[str]) -> dict:
     # Prefetch before grepping: on a blobless clone, grep needs the blobs, and
     # fetching them one at a time is the difference between seconds and minutes.
     repo.prefetch(py)
-    touching = repo.grep_files(import_pattern(import_names))
+    touching, grep_error = repo.grep_files(import_pattern(import_names))
+    if grep_error:
+        # Never let this look like "does not use the library".
+        result["error"] = grep_error
+        result["status"] = "failed"
+        return result
     real = [p for p in touching if not _is_vendored(p, import_names)]
     result["vendored"] = int(bool(touching) and not real)
     result["imports"] = int(bool(real))
     result["files"] = sorted(real)
+    result["degraded"] = int(repo.degraded)
     return result
 
 
