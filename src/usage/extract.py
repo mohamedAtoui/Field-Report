@@ -164,6 +164,27 @@ class _Bindings(ast.NodeVisitor):
             self.bind(key, symbol)
         self.generic_visit(node)
 
+    def visit_With(self, node) -> None:
+        """`with Library() as client:` binds just like an assignment.
+
+        Missed entirely at first, and it is not a rare shape - it is what
+        generated SDKs put in every documentation example, so the whole
+        documentation yardstick came out nearly empty. A context manager's
+        __enter__ can in principle return something else, but for a client
+        object it conventionally returns itself, which is the same class of
+        assumption as treating a capitalised call as a constructor.
+        """
+        for item in node.items:
+            symbol = self._value_symbol(item.context_expr)
+            target = item.optional_vars
+            if isinstance(target, ast.Name):
+                self.bind(target.id, symbol)
+            elif key := _self_key(target):
+                self.bind(key, symbol)
+        self.generic_visit(node)
+
+    visit_AsyncWith = visit_With
+
     def _visit_function(self, node) -> None:
         args = node.args
         for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:

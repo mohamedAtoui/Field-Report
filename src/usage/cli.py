@@ -7,6 +7,9 @@ look at the output of one stage before paying for the next.
     usage --config examples/<library>.json find
     usage --config examples/<library>.json fetch
     usage --config examples/<library>.json read
+    usage --config examples/<library>.json canon
+    usage --config examples/<library>.json compare
+    usage --config examples/<library>.json report
     usage problems
 """
 from __future__ import annotations
@@ -102,7 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="usage", description=__doc__)
     parser.add_argument("--config", help="run config JSON (see examples/)")
     parser.add_argument("--db", default="out/usage.db")
-    parser.add_argument("command", choices=["find", "fetch", "read", "problems"])
+    parser.add_argument("command",
+                        choices=["find", "fetch", "read", "canon",
+                                 "compare", "report", "problems"])
     return parser
 
 
@@ -112,6 +117,10 @@ def main(argv=None) -> int:
     try:
         if args.command == "problems":
             cmd_problems(store)
+            return 0
+        if args.command == "compare":
+            from .compare import run
+            run(store)          # needs no config: both sides are already stored
             return 0
 
         cfg = load_config(args.config)
@@ -124,6 +133,12 @@ def main(argv=None) -> int:
         elif args.command == "read":
             from .read import run
             run(cfg, store, import_names(cfg, store))
+        elif args.command == "canon":
+            from .canon import run
+            run(cfg, store, import_names(cfg, store))
+        elif args.command == "report":
+            from .report import run
+            run(store, cfg.package)
     finally:
         store.close()
     return 0

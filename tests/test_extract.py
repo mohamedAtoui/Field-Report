@@ -103,6 +103,24 @@ client = Widget()
 """)
 
 
+def test_context_manager_binding():
+    """`with Library() as client:` is how generated SDKs write every example."""
+    assert "madeup_sdk.Widget.users.get" in syms("""
+from madeup_sdk import Widget
+with Widget(api_key="x") as client:
+    client.users.get(user_id="u_1")
+""")
+
+
+def test_async_context_manager_binding():
+    assert "madeup_sdk.Widget.users.list" in syms("""
+from madeup_sdk import Widget
+async def go():
+    async with Widget() as client:
+        await client.users.list()
+""")
+
+
 # ---------------------------------------------------------------- refusals
 def test_unannotated_parameter_is_never_attributed():
     """The precision case. An unannotated client could be anything."""
