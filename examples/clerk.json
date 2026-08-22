@@ -1,0 +1,8 @@
+{
+  "package": "clerk-backend-api",
+  "registry": "pypi",
+  "source_repo": "clerk/clerk-sdk-python",
+  "owner_orgs": ["clerk"],
+  "repo_list_file": "examples/clerk-repos.txt",
+  "max_repo_mb": 300
+}

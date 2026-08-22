@@ -1,0 +1,56 @@
+# How an AI coding agent signs a commit. Data, not code.
+#
+# These strings drift fast, so every entry is dated and says how it was seen.
+# Absence of a marker is evidence of NOTHING: most agent-written code carries no
+# marker at all, and stripping is more common in exactly the professional
+# repositories worth caring about. That is why the report says "agent-marked vs
+# unmarked" and never "AI vs human".
+version: "2026-08-19"
+
+trailers:
+  - tool: claude-code
+    pattern: 'Co-Authored-By:\s*Claude\b.*<noreply@anthropic\.com>'
+  - tool: claude-code
+    pattern: 'Generated with \[Claude Code\]|Generated with Claude Code'
+  - tool: cursor
+    pattern: 'Co-authored-by:\s*Cursor\s*<cursoragent@cursor\.com>'
+  - tool: github-copilot
+    pattern: 'Co-authored-by:\s*Copilot\s*<[^>]*(Copilot@users\.noreply\.github\.com|copilot@github\.com)>'
+  - tool: openai-codex
+    pattern: 'Co-authored-by:\s*Codex\s*<noreply@openai\.com>'
+  - tool: aider
+    pattern: '^aider:|\(aider\)'
+  - tool: openhands
+    pattern: 'openhands@all-hands\.dev'
+  - tool: devin
+    pattern: 'devin-ai-integration\[bot\]'
+  - tool: jules
+    pattern: 'google-labs-jules\[bot\]'
+
+# Author or committer identities.
+identities:
+  - tool: github-copilot
+    pattern: 'copilot-swe-agent\[bot\]|Copilot@users\.noreply\.github\.com'
+  - tool: devin
+    pattern: 'devin-ai-integration\[bot\]'
+  - tool: jules
+    pattern: 'google-labs-jules\[bot\]'
+  - tool: openhands
+    pattern: 'openhands@all-hands\.dev'
+  - tool: cursor
+    pattern: 'cursoragent@cursor\.com'
+  - tool: aider
+    pattern: '\(aider\)'
+
+# Automation that is NOT an AI coding agent. Without this list dependabot alone
+# would swamp the agent column and make it meaningless.
+not_agents:
+  - 'dependabot(\[bot\])?'
+  - 'renovate(\[bot\])?'
+  - 'github-actions(\[bot\])?'
+  - 'pre-commit-ci(\[bot\])?'
+  - 'greenkeeper(\[bot\])?'
+  - 'snyk-bot'
+  - 'semantic-release-bot'
+  - 'codecov(\[bot\])?'
+  - 'imgbot(\[bot\])?'
