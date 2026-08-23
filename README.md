@@ -1,11 +1,9 @@
 # usage
 
-Point it at any library on PyPI and it tells you **how that library is actually used
-across GitHub**, and where real usage diverges from how the library says it should be
-used.
+Find out how a Python library is actually used across GitHub, and where real usage
+differs from the library's own documentation.
 
-The only input is a package name. Nothing in the code knows about any particular
-library — a test enforces it.
+Input is a package name. The tool contains no knowledge of any specific library.
 
 ![pipeline](docs/pipeline.svg)
 
@@ -17,63 +15,87 @@ pip install -r requirements.txt && pip install -e .
 pytest tests/
 ```
 
-## Use
+## Quick start
 
-Write a config naming the package:
+Create a config file naming the package:
 
 ```json
 { "package": "some-library-on-pypi" }
 ```
 
-Then run the stages. Each prints what it did and says what to run next — nothing
-chains automatically, so you can look before paying for the next step.
+Run the stages in order. Each one prints a summary and the next command to run.
 
 ```bash
-usage --config examples/clerk.json find      # which repos depend on it
-usage --config examples/clerk.json fetch     # clone them, confirm they import it
-usage --config examples/clerk.json read      # extract every call site
-usage --config examples/clerk.json canon     # the same, from the library's own docs
-usage --config examples/clerk.json compare   # real usage vs documented usage
-usage --config examples/clerk.json report    # out/report-<package>.md
-usage problems                               # anything that failed, and why
+usage --config examples/clerk.json find      # find repos that depend on it
+usage --config examples/clerk.json fetch     # clone them, check they import it
+usage --config examples/clerk.json read      # extract call sites
+usage --config examples/clerk.json canon     # extract the library's own examples
+usage --config examples/clerk.json compare   # diff the two
+usage --config examples/clerk.json report    # write out/report-<package>.md
+usage problems                               # list anything that failed
 ```
 
-Results are plain SQLite:
+Output goes to SQLite:
 
 ```bash
 sqlite3 out/usage.db "SELECT symbol, COUNT(*) FROM usage GROUP BY symbol ORDER BY 2 DESC"
 ```
 
-**Faster:** `modal run modal_app.py --config examples/clerk.json` runs one container per
-repository — about five minutes for 181 repos instead of fifteen, and roughly flat as
-the corpus grows. It imports the same extractor, so the two paths cannot drift apart.
+## Run it in parallel
 
-## What it refuses to say
+```bash
+modal run modal_app.py --config examples/clerk.json
+```
 
-A call is credited to the library only when the receiver can be traced back to it — an
-import, a constructor, an annotation, a factory. An unannotated parameter is not
-evidence, so `client.users.get()` on an untyped `client` is recorded as unknown and
-never counted. Unresolved calls are reported, never dropped; a search that times out is
-recorded as a failure, not silently as "this library isn't used here".
+One container per repository. About 5 minutes for 181 repos instead of 15, and the
+time stays roughly flat as the corpus grows. It imports the same extractor as the
+local path, so results match.
 
-The report also states its own two limits: the yardstick is only as good as the
-library's examples, and **severity is not measured** — an argument half of callers omit
-may be a security control or a formatting preference, and nothing here can tell which.
+## How it works
+
+| Stage | Does |
+|---|---|
+| `find` | Queries ecosyste.ms, GitHub's dependents page, and an optional repo list. Unions all three. |
+| `fetch` | Blobless clone. Confirms the library is imported in source, not just listed in a manifest. |
+| `read` | Parses each file with `ast`. Records symbol, arguments, call shape, and the commit that wrote the line. |
+| `canon` | Pulls code blocks from the library's README, `docs/` and `examples/`. Parses them with the same extractor. |
+| `compare` | Matches the two by symbol, then by argument name. Values are ignored because docs use placeholders. |
+| `report` | Writes one Markdown file. |
+
+`read` and `canon` share `extract.py`. That is why the comparison is a diff and not a
+heuristic.
+
+## Accuracy
+
+- A call counts only if the receiver traces back to the library: an import, a
+  constructor, a type annotation, or a factory. An untyped parameter does not count.
+- Unresolved calls are counted and shown, not dropped.
+- A search that times out is recorded as a failure, not as "library not used here".
+- Agent authorship comes from commit markers only. It is a lower bound. The other
+  side is labelled `unmarked`, not `human`.
+
+Two things the tool cannot do. The comparison is only as good as the library's
+examples. And it does not rank severity: an argument that half of callers omit might
+be a security option or a debug flag, and the output cannot tell them apart.
 
 ## Layout
 
-`src/usage/` — `extract.py` turns source into records and is shared by both `read` and
-`canon`, which is what makes the comparison a diff rather than an opinion. `gitio.py`
-holds the blobless clones and the batched prefetch. One module per stage.
-`modal_app.py` is the parallel path, `examples/` are configs, `data/` holds the
-agent commit-marker patterns. `cache/` and `out/` are gitignored working data.
+```
+src/usage/     one module per stage, plus extract.py, gitio.py, store.py, ui.py
+modal_app.py   parallel runner
+examples/      config files
+data/          agent commit-marker patterns
+docs/          pipeline diagram (SVG + editable .excalidraw)
+```
 
-## Example: `clerk-backend-api`
+`cache/` and `out/` hold working data. Both are gitignored and safe to delete.
 
-The shipped config is one worked example. Across 119 repositories that genuinely import
-it, 52 call `authenticate_request` and half of those call nothing else — it is used as a
-token verifier, not an API client. `AuthenticateRequestOptions` has five import paths in
-the wild and the most popular appears in no example. None of the 544 calls are
-retry-wrapped.
+## Example: clerk-backend-api
 
-A full run writes `out/report-<package>.md`.
+Ships as `examples/clerk.json`. Results from 119 repositories that import it:
+
+- 52 call `authenticate_request`. Half of those call nothing else, so the library is
+  mostly used as a token verifier rather than an API client.
+- `AuthenticateRequestOptions` has five import paths in the wild. The most common one
+  appears in no documentation example.
+- 0 of 544 calls use retries, though the library ships `RetryConfig`.
