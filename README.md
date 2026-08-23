@@ -10,9 +10,9 @@ Input is a package name. The tool contains no knowledge of any specific library.
 ## Install
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt && pip install -e .
-pytest tests/
+uv venv && source .venv/bin/activate
+uv pip install -r requirements.txt -e .
+uv run pytest tests/
 ```
 
 ## Quick start
@@ -44,6 +44,7 @@ sqlite3 out/usage.db "SELECT symbol, COUNT(*) FROM usage GROUP BY symbol ORDER B
 ## Run it in parallel
 
 ```bash
+uv pip install -e '.[modal]'
 modal run modal_app.py --config examples/clerk.json
 ```
 
@@ -51,19 +52,36 @@ One container per repository. About 5 minutes for 181 repos instead of 15, and t
 time stays roughly flat as the corpus grows. It imports the same extractor as the
 local path, so results match.
 
-## How it works
+## Layout
 
-| Stage | Does |
-|---|---|
-| `find` | Queries ecosyste.ms, GitHub's dependents page, and an optional repo list. Unions all three. |
-| `fetch` | Blobless clone. Confirms the library is imported in source, not just listed in a manifest. |
-| `read` | Parses each file with `ast`. Records symbol, arguments, call shape, and the commit that wrote the line. |
-| `canon` | Pulls code blocks from the library's README, `docs/` and `examples/`. Parses them with the same extractor. |
-| `compare` | Matches the two by symbol, then by argument name. Values are ignored because docs use placeholders. |
-| `report` | Writes one Markdown file. |
+One file per pipeline step, with shared machinery kept separate.
 
-`read` and `canon` share `extract.py`. That is why the comparison is a diff and not a
-heuristic.
+```
+src/usage/
+  cli.py            entry point
+  steps/
+    find.py         query ecosyste.ms, GitHub dependents, optional repo list
+    fetch.py        blobless clone, confirm the import is real
+    read.py         parse each file, record calls and arguments
+    canon.py        pull code blocks from the library's README, docs/, examples/
+    compare.py      match the two by symbol, then by argument name
+    report.py       write the Markdown
+  core/
+    extract.py      source -> call records. Used by both read and canon.
+    gitio.py        clones, batched prefetch, blame
+    store.py        SQLite schema and queries
+    authors.py      agent commit-marker matching
+    config.py  ui.py
+modal_app.py        parallel runner
+examples/           config files
+data/               agent commit-marker patterns
+docs/               pipeline diagram (SVG + editable .excalidraw)
+```
+
+`read` and `canon` both call `core/extract.py`. That is why `compare` is a diff and
+not a heuristic.
+
+`cache/` and `out/` hold working data. Both are gitignored and safe to delete.
 
 ## Accuracy
 
@@ -77,18 +95,6 @@ heuristic.
 Two things the tool cannot do. The comparison is only as good as the library's
 examples. And it does not rank severity: an argument that half of callers omit might
 be a security option or a debug flag, and the output cannot tell them apart.
-
-## Layout
-
-```
-src/usage/     one module per stage, plus extract.py, gitio.py, store.py, ui.py
-modal_app.py   parallel runner
-examples/      config files
-data/          agent commit-marker patterns
-docs/          pipeline diagram (SVG + editable .excalidraw)
-```
-
-`cache/` and `out/` hold working data. Both are gitignored and safe to delete.
 
 ## Example: clerk-backend-api
 

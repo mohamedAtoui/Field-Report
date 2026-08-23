@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from usage.gitio import Repo
+from usage.core.gitio import Repo
 
 
 def _repo(tmp: str, files: dict[str, str]) -> Repo:

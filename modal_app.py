@@ -48,10 +48,10 @@ def harvest(job: dict) -> dict:
     """Everything for one repository: clone, confirm, extract, blame."""
     from pathlib import Path as P
 
-    from usage.authors import Markers
-    from usage.extract import extract
-    from usage.fetch import _is_vendored, import_pattern
-    from usage.gitio import Repo
+    from usage.core.authors import Markers
+    from usage.core.extract import extract
+    from usage.steps.fetch import _is_vendored, import_pattern
+    from usage.core.gitio import Repo
 
     repo_name, packages = job["repo"], job["packages"]
     out = {"repo": repo_name, "status": "failed", "error": "", "sha": None,
@@ -128,9 +128,9 @@ def main(config: str = "", db: str = "out/usage.db", find: bool = True):
     import sys
 
     sys.path.insert(0, str(Path(__file__).parent / "src"))
-    from usage import ui
+    from usage.core import ui
     from usage.cli import import_names, load_config
-    from usage.store import Store
+    from usage.core.store import Store
 
     if not config:
         raise SystemExit("usage: modal run modal_app.py --config examples/<library>.json")
@@ -140,7 +140,7 @@ def main(config: str = "", db: str = "out/usage.db", find: bool = True):
     packages = import_names(cfg, store)
 
     if find:
-        from usage.find import run as find_run
+        from usage.steps.find import run as find_run
         find_run(cfg, store)
 
     repos = [r["repo"] for r in store.query("SELECT repo FROM repos ORDER BY repo")]

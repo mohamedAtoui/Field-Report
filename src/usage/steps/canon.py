@@ -28,12 +28,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import ui
-from .config import Config
-from .extract import extract
+from ..core import ui
+from ..core.config import Config
+from ..core.extract import extract
 from .find import library_repo
-from .gitio import GitError, Repo
-from .store import Store
+from ..core.gitio import GitError, Repo
+from ..core.store import Store
 
 STAGE = "canon"
 

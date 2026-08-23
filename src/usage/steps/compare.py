@@ -23,8 +23,8 @@ from __future__ import annotations
 
 import json
 
-from . import ui
-from .store import Store
+from ..core import ui
+from ..core.store import Store
 
 STAGE = "compare"
 

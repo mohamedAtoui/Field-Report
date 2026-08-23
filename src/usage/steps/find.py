@@ -14,9 +14,9 @@ from pathlib import Path
 
 import httpx
 
-from . import ui
-from .config import Config
-from .store import Store
+from ..core import ui
+from ..core.config import Config
+from ..core.store import Store
 
 ECOSYSTEMS = "https://repos.ecosyste.ms/api/v1/usage/{registry}/{package}/dependent_repositories"
 DEPENDENTS = "https://github.com/{repo}/network/dependents"

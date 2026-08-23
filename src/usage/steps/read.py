@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import json
 
-from . import ui
-from .authors import Markers
-from .config import Config
-from .extract import extract
-from .gitio import Repo
-from .store import Store
+from ..core import ui
+from ..core.authors import Markers
+from ..core.config import Config
+from ..core.extract import extract
+from ..core.gitio import Repo
+from ..core.store import Store
 
 STAGE = "read"
 

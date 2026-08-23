@@ -22,9 +22,9 @@ import datetime as dt
 import json
 from pathlib import Path
 
-from . import ui
+from ..core import ui
 from .compare import MIN_REPOS, buckets, gather
-from .store import Store
+from ..core.store import Store
 
 STAGE = "report"
 

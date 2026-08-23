@@ -16,9 +16,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from usage.config import Config
-from usage.extract import extract
-from usage.store import Store
+from usage.core.config import Config
+from usage.core.extract import extract
+from usage.core.store import Store
 
 SRC = Path(__file__).parent.parent / "src" / "usage"
 

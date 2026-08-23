@@ -15,10 +15,10 @@ from __future__ import annotations
 import concurrent.futures
 import re
 
-from . import ui
-from .config import Config
-from .gitio import GitError, Repo
-from .store import Store
+from ..core import ui
+from ..core.config import Config
+from ..core.gitio import GitError, Repo
+from ..core.store import Store
 
 STAGE = "fetch"
 WORKERS = 8

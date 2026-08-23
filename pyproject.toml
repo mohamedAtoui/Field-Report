@@ -12,6 +12,10 @@ dependencies = [
     "PyYAML>=6.0,<7.0",
 ]
 
+[project.optional-dependencies]
+# The parallel runner. Kept optional so the local path installs without it.
+modal = ["modal>=1.0,<2.0"]
+
 [project.scripts]
 usage = "usage.cli:main"
 

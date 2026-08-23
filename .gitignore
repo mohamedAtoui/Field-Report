@@ -8,3 +8,6 @@ __pycache__/
 # cache/ holds the git clones, out/ holds the database and reports.
 cache/
 out/
+
+# uv resolves from pyproject.toml and requirements.txt
+uv.lock

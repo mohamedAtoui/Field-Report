@@ -23,9 +23,9 @@ from pathlib import Path
 
 import httpx
 
-from . import ui
-from .config import Config
-from .store import Store
+from .core import ui
+from .core.config import Config
+from .core.store import Store
 
 
 def load_config(path: str | None, required: bool = True) -> Config | None:
@@ -119,25 +119,25 @@ def main(argv=None) -> int:
             cmd_problems(store)
             return 0
         if args.command == "compare":
-            from .compare import run
+            from .steps.compare import run
             run(store)          # needs no config: both sides are already stored
             return 0
 
         cfg = load_config(args.config)
         if args.command == "find":
-            from .find import run
+            from .steps.find import run
             run(cfg, store)
         elif args.command == "fetch":
-            from .fetch import run
+            from .steps.fetch import run
             run(cfg, store, import_names(cfg, store))
         elif args.command == "read":
-            from .read import run
+            from .steps.read import run
             run(cfg, store, import_names(cfg, store))
         elif args.command == "canon":
-            from .canon import run
+            from .steps.canon import run
             run(cfg, store, import_names(cfg, store))
         elif args.command == "report":
-            from .report import run
+            from .steps.report import run
             run(store, cfg.package)
     finally:
         store.close()

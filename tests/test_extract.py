@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from usage.extract import extract
+from usage.core.extract import extract
 
 PKGS = ["madeup_sdk"]
 
