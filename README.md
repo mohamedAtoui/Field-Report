@@ -11,7 +11,7 @@ Input is a package name. The tool contains no knowledge of any specific library.
 
 ```bash
 uv venv && source .venv/bin/activate
-uv pip install -r requirements.txt -e .
+uv pip install -e '.[dev]'
 uv run pytest tests/
 ```
 

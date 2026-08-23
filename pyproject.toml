@@ -13,7 +13,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The parallel runner. Kept optional so the local path installs without it.
+# Everything is declared here, once. There is no requirements.txt to drift
+# out of step with it.
+dev = ["pytest>=8,<10"]
+# The parallel runner. Optional so the local path installs without it.
 modal = ["modal>=1.0,<2.0"]
 
 [project.scripts]

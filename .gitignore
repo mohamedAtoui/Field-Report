@@ -9,5 +9,5 @@ __pycache__/
 cache/
 out/
 
-# uv resolves from pyproject.toml and requirements.txt
+# uv resolves from pyproject.toml
 uv.lock
