@@ -1,0 +1,81 @@
+{
+  "label_origin": "Authored synthetic reference cases; not independently human-annotated real repositories.",
+  "packages": [
+    "sample_sdk"
+  ],
+  "cases": [
+    {
+      "path": "aliases.py",
+      "expected": [
+        [
+          3,
+          "sample_sdk.Client"
+        ],
+        [
+          4,
+          "sample_sdk.Client.users.list"
+        ]
+      ]
+    },
+    {
+      "path": "typed.py",
+      "expected": [
+        [
+          5,
+          "sample_sdk.Client.users.get"
+        ]
+      ]
+    },
+    {
+      "path": "factory.py",
+      "expected": [
+        [
+          5,
+          "sample_sdk.Client"
+        ],
+        [
+          7,
+          "sample_sdk.Client"
+        ],
+        [
+          8,
+          "sample_sdk.Client.users.list"
+        ]
+      ]
+    },
+    {
+      "path": "unrelated.py",
+      "expected": []
+    },
+    {
+      "path": "dynamic.py",
+      "expected": []
+    },
+    {
+      "path": "returned_data.py",
+      "expected": [
+        [
+          3,
+          "sample_sdk.Client"
+        ],
+        [
+          4,
+          "sample_sdk.Client.fetch"
+        ]
+      ]
+    },
+    {
+      "path": "inline.py",
+      "expected": [
+        [
+          3,
+          "sample_sdk.Client"
+        ],
+        [
+          3,
+          "sample_sdk.Client.users.list"
+        ]
+      ]
+    }
+  ]
+}

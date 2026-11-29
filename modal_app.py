@@ -20,7 +20,6 @@ quietly disagree about the results.
 """
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
@@ -50,8 +49,8 @@ def harvest(job: dict) -> dict:
 
     from usage.core.authors import Markers
     from usage.core.extract import extract
-    from usage.steps.fetch import _is_vendored, import_pattern
     from usage.core.gitio import Repo
+    from usage.steps.fetch import _is_vendored, import_pattern
 
     repo_name, packages = job["repo"], job["packages"]
     out = {"repo": repo_name, "status": "failed", "error": "", "sha": None,
@@ -128,8 +127,8 @@ def main(config: str = "", db: str = "out/usage.db", find: bool = True):
     import sys
 
     sys.path.insert(0, str(Path(__file__).parent / "src"))
-    from usage.core import ui
     from usage.cli import import_names, load_config
+    from usage.core import ui
     from usage.core.store import Store
 
     if not config:

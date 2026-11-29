@@ -11,3 +11,8 @@ out/
 
 # uv resolves from pyproject.toml
 uv.lock
+
+# Build and lint outputs.
+build/
+dist/
+.ruff_cache/

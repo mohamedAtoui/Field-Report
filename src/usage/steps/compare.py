@@ -19,6 +19,7 @@ too long, which has already happened once. So the report states how much
 canonical material was found and the `unused` list is described as a candidate
 list, never a conclusion.
 """
+
 from __future__ import annotations
 
 import json
@@ -50,12 +51,17 @@ def _args(raw: str | None) -> set[str]:
 
 
 def gather(store: Store) -> dict:
+    target = store.metadata("package_version")
     wild: dict[str, dict] = {}
     for row in store.query(
-            "SELECT symbol, repo, args FROM usage"
-            " WHERE source='wild' AND resolved='certain' AND symbol IS NOT NULL"):
-        entry = wild.setdefault(row["symbol"], {"repos": set(), "calls": 0,
-                                                "args": {}, "arg_calls": 0})
+        "SELECT symbol, repo, args FROM usage"
+        " WHERE source='wild' AND resolved='certain' AND symbol IS NOT NULL"
+        " AND (? IS NULL OR repo IN (SELECT repo FROM dependencies WHERE version=?))",
+        (target, target),
+    ):
+        entry = wild.setdefault(
+            row["symbol"], {"repos": set(), "calls": 0, "args": {}, "arg_calls": 0}
+        )
         entry["repos"].add(row["repo"])
         entry["calls"] += 1
         entry["arg_calls"] += 1
@@ -64,8 +70,9 @@ def gather(store: Store) -> dict:
 
     docs: dict[str, dict] = {}
     for row in store.query(
-            "SELECT symbol, args FROM usage"
-            " WHERE source='docs' AND resolved='certain' AND symbol IS NOT NULL"):
+        "SELECT symbol, args FROM usage"
+        " WHERE source='docs' AND resolved='certain' AND symbol IS NOT NULL"
+    ):
         entry = docs.setdefault(row["symbol"], {"calls": 0, "args": {}})
         entry["calls"] += 1
         for name in _args(row["args"]):
@@ -80,8 +87,7 @@ def buckets(data: dict) -> dict:
     for symbol, use in sorted(wild.items(), key=lambda kv: -len(kv[1]["repos"])):
         repos, calls = len(use["repos"]), use["calls"]
         if symbol not in docs:
-            out["undocumented"].append(
-                {"symbol": symbol, "repos": repos, "calls": calls})
+            out["undocumented"].append({"symbol": symbol, "repos": repos, "calls": calls})
             continue
 
         documented = docs[symbol]["args"]
@@ -94,17 +100,17 @@ def buckets(data: dict) -> dict:
             # not merely mention. A generated SDK's reference lists every
             # optional parameter once; flagging each of those as a divergence
             # buries the real ones under dozens of "nobody passes debug_logger".
-            if (doc_calls >= MIN_DOC_EXAMPLES
-                    and shown / doc_calls >= DOC_MAJORITY and share < 0.25):
-                divergences.append({"arg": name, "kind": "documented, rarely passed",
-                                    "used": used, "of": calls})
+            if doc_calls >= MIN_DOC_EXAMPLES and shown / doc_calls >= DOC_MAJORITY and share < 0.25:
+                divergences.append(
+                    {"arg": name, "kind": "documented, rarely passed", "used": used, "of": calls}
+                )
         for name, used in sorted(use["args"].items(), key=lambda kv: -kv[1]):
             if name not in documented and used / calls >= 0.25 and repos >= MIN_REPOS:
-                divergences.append({"arg": name, "kind": "passed, never documented",
-                                    "used": used, "of": calls})
+                divergences.append(
+                    {"arg": name, "kind": "passed, never documented", "used": used, "of": calls}
+                )
 
-        record = {"symbol": symbol, "repos": repos, "calls": calls,
-                  "divergences": divergences}
+        record = {"symbol": symbol, "repos": repos, "calls": calls, "divergences": divergences}
         (out["differs"] if divergences else out["as_documented"]).append(record)
 
     for symbol, shown in sorted(docs.items(), key=lambda kv: -kv[1]["calls"]):
@@ -115,10 +121,10 @@ def buckets(data: dict) -> dict:
 
 def run(store: Store) -> dict:
     store.clear_problems(STAGE)
-    doc_calls = store.count(
-        "SELECT COUNT(*) FROM usage WHERE source='docs' AND resolved='certain'")
+    doc_calls = store.count("SELECT COUNT(*) FROM usage WHERE source='docs' AND resolved='certain'")
     wild_calls = store.count(
-        "SELECT COUNT(*) FROM usage WHERE source='wild' AND resolved='certain'")
+        "SELECT COUNT(*) FROM usage WHERE source='wild' AND resolved='certain'"
+    )
 
     ui.header(STAGE, "real usage vs the documented way")
     if not wild_calls:
@@ -128,14 +134,18 @@ def run(store: Store) -> dict:
         ui.nothing_found(
             "documented usage recorded",
             "run `usage canon` first. Without it there is no yardstick, and\n"
-            "    this can only report what is popular - not what is correct.")
+            "    this can only report what is popular - not what is correct.",
+        )
         return {}
 
     result = buckets(gather(store))
     ui.row("as documented", len(result["as_documented"]))
-    ui.row("differs from docs", len(result["differs"]),
-           "same call, different arguments")
-    ui.row("undocumented", len(result["undocumented"]), "used, but no example")
+    ui.row(
+        "differs from docs",
+        len(result["differs"]),
+        "different argument usage; correctness not established",
+    )
+    ui.row("not in captured examples", len(result["undocumented"]), "not a correctness finding")
     ui.row("unused", len(result["unused"]), "documented, never called")
     ui.rule()
 
@@ -144,8 +154,7 @@ def run(store: Store) -> dict:
         for item in result["differs"][:6]:
             ui.note(f"  {item['symbol']}  ({item['repos']} repos)")
             for div in item["divergences"][:3]:
-                ui.note(f"      {div['arg']}: {div['kind']}"
-                        f"  ({div['used']}/{div['of']} calls)")
+                ui.note(f"      {div['arg']}: {div['kind']}  ({div['used']}/{div['of']} calls)")
     if result["undocumented"]:
         ui.note("")
         ui.note("used but undocumented:")

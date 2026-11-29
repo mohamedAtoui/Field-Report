@@ -1,0 +1,68 @@
+{
+  "adapter": "python-ast-1",
+  "label_origin": "Authored synthetic reference cases; not independently human-annotated real repositories.",
+  "n_files": 7,
+  "true_positive": 9,
+  "false_positive": 0,
+  "false_negative": 1,
+  "unknown": 0,
+  "parse_failures": 0,
+  "precision": 1.0,
+  "recall": 0.9,
+  "cases": [
+    {
+      "path": "aliases.py",
+      "sha256": "4ceb7dc249a30a9bb11821278a399a827c632614f448c71f5c433d929fed93e7",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "typed.py",
+      "sha256": "9dc92892a383dc9aca1d2e3784d33639d97d86538139387e292419ca696ac010",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "factory.py",
+      "sha256": "d6d7c7035438e08484a68a6d4adf92a7b24645a48cfe431c84a1d3b8ec1b5694",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "unrelated.py",
+      "sha256": "1ee1e250af9165bb9da6a7e9a927d679f5b551252bcdf2a6d2a27fb43c6099c4",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "dynamic.py",
+      "sha256": "936c6d9755055f707137b114800a71980e267985e2d8b95527f86e83f60a3d74",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "returned_data.py",
+      "sha256": "743faebfec3d2ce5a4982e848a83a68f14e62f55afbde1f03f3e1ed9980d3088",
+      "missed": [],
+      "extra": [],
+      "parse_error": null
+    },
+    {
+      "path": "inline.py",
+      "sha256": "2894b3301e88df55a921b548c263467b2395f273a0471338bf14a4d86690ad89",
+      "missed": [
+        [
+          3,
+          "sample_sdk.Client.users.list"
+        ]
+      ],
+      "extra": [],
+      "parse_error": null
+    }
+  ]
+}

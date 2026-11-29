@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "usage"
 version = "0.1.0"
-description = "How a library is actually used across GitHub, and whether that is the best way"
+description = "Compare Python API call sites with versioned documentation examples"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27,<1.0",
@@ -15,7 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 # Everything is declared here, once. There is no requirements.txt to drift
 # out of step with it.
-dev = ["pytest>=8,<10"]
+dev = ["pytest>=8,<10", "ruff>=0.5"]
 # The parallel runner. Optional so the local path installs without it.
 modal = ["modal>=1.0,<2.0"]
 
@@ -24,6 +24,17 @@ usage = "usage.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+usage = ["data/*.yaml"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+select = ["F", "I"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -11,8 +11,6 @@ prefetched.
 """
 from __future__ import annotations
 
-import json
-
 from ..core import ui
 from ..core.authors import Markers
 from ..core.config import Config

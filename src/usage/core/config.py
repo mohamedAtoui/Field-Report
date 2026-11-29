@@ -5,6 +5,7 @@ input - everything else (which repos, which import names, where the docs live)
 is derived at run time. Nothing in this package knows about any specific
 library; the shipped example config is data, not code.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,6 +18,8 @@ class Config:
     # The one required input.
     package: str
     registry: str = "pypi"
+    package_version: str | None = None
+    docs_ref: str | None = None
 
     # Import names the distribution provides. Left empty on purpose: they are
     # read from the wheel's own metadata, so a project named "some-library"
@@ -38,6 +41,12 @@ class Config:
     max_repo_mb: int = 300
     max_repos: int | None = None
 
+    def __post_init__(self):
+        if self.package_version and not self.docs_ref:
+            raise ValueError("package_version requires an explicit docs_ref")
+        if self.docs_ref and self.docs_ref.startswith("-"):
+            raise ValueError("docs_ref cannot start with an option prefix")
+
     @classmethod
     def load(cls, path: str | Path) -> "Config":
         data = json.loads(Path(path).read_text())
@@ -45,7 +54,8 @@ class Config:
         if unknown:
             raise SystemExit(
                 f"unknown keys in {path}: {sorted(unknown)}\n"
-                f"valid keys: {sorted(cls.__dataclass_fields__)}")
+                f"valid keys: {sorted(cls.__dataclass_fields__)}"
+            )
         if not data.get("package"):
             raise SystemExit(f"{path} must name a package")
         return cls(**data)
