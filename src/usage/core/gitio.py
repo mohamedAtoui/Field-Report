@@ -11,6 +11,7 @@ them.** The same blame then takes about a tenth of a second. Every read path in
 this module goes through that discipline, and `prefetch()` is the only reason
 the read stage finishes at all.
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -24,8 +25,7 @@ class GitError(RuntimeError):
 
 
 def _run(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:
-    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                          text=True, timeout=timeout)
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
         raise GitError((proc.stderr or proc.stdout or "git failed").strip()[:300])
     return proc.stdout
@@ -52,8 +52,17 @@ class Repo:
 
     def clone(self, timeout: int = 600) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        _run(["clone", "--filter=blob:none", "--no-checkout", "--quiet",
-              f"https://github.com/{self.repo}.git", str(self.path)], timeout=timeout)
+        _run(
+            [
+                "clone",
+                "--filter=blob:none",
+                "--no-checkout",
+                "--quiet",
+                f"https://github.com/{self.repo}.git",
+                str(self.path),
+            ],
+            timeout=timeout,
+        )
 
     def size_mb(self) -> float:
         total = sum(f.stat().st_size for f in self.path.rglob("*") if f.is_file())
@@ -61,6 +70,11 @@ class Repo:
 
     def head(self) -> str:
         return _run(["rev-parse", "HEAD"], cwd=self.path).strip()
+
+    def resolve(self, ref: str) -> str:
+        if ref.startswith("-"):
+            raise GitError("Invalid revision")
+        return _run(["rev-parse", "--verify", ref + "^{commit}"], cwd=self.path).strip()
 
     def files(self, ref: str = "HEAD") -> list[str]:
         """Paths at a revision. Uses the tree only - no blob contents, so this
@@ -84,17 +98,27 @@ class Repo:
         try:
             listing = _run(args, cwd=self.path, timeout=600)
         except (GitError, subprocess.TimeoutExpired):
-            self.degraded = True         # reads will fall back to lazy fetching
+            self.degraded = True  # reads will fall back to lazy fetching
             return
-        missing = [line[1:].split()[0] for line in listing.splitlines()
-                   if line.startswith("?")]
+        missing = [line[1:].split()[0] for line in listing.splitlines() if line.startswith("?")]
         if missing:
             proc = subprocess.run(
-                ["git", "fetch", "origin", "--no-tags", "--no-write-fetch-head",
-                 "--filter=blob:none", "--stdin"],
-                cwd=self.path, input="\n".join(missing), capture_output=True, text=True)
+                [
+                    "git",
+                    "fetch",
+                    "origin",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--filter=blob:none",
+                    "--stdin",
+                ],
+                cwd=self.path,
+                input="\n".join(missing),
+                capture_output=True,
+                text=True,
+            )
             if proc.returncode != 0:
-                self.degraded = True     # degrade to lazy fetching rather than fail
+                self.degraded = True  # degrade to lazy fetching rather than fail
                 return
         self._prefetched.update(wanted)
 
@@ -104,8 +128,9 @@ class Repo:
         except (GitError, subprocess.TimeoutExpired):
             return None
 
-    def grep_files(self, pattern: str, ref: str = "HEAD",
-                   pathspec: str = "*.py") -> tuple[set[str], str]:
+    def grep_files(
+        self, pattern: str, ref: str = "HEAD", pathspec: str = "*.py"
+    ) -> tuple[set[str], str]:
         """Which files match. Returns (files, error).
 
         The error is the whole point. Previously a timeout and "nothing matched"
@@ -121,7 +146,11 @@ class Repo:
         try:
             proc = subprocess.run(
                 ["git", "grep", "-l", "-E", pattern, ref, "--", pathspec],
-                cwd=self.path, capture_output=True, text=True, timeout=300)
+                cwd=self.path,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
         except subprocess.TimeoutExpired:
             return set(), "git grep timed out"
         # 0 = matches found, 1 = nothing matched (not an error), 2+ = real failure.
@@ -166,18 +195,25 @@ class Repo:
         out: dict[str, dict] = {}
         unique = sorted(set(s for s in shas if s))
         fmt = "%H%x1f%aI%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e"
-        for i in range(0, len(unique), 200):        # keep the argv sane
-            batch = unique[i:i + 200]
+        for i in range(0, len(unique), 200):  # keep the argv sane
+            batch = unique[i : i + 200]
             try:
-                raw = _run(["log", "--no-walk=unsorted", f"--format={fmt}", *batch],
-                           cwd=self.path, timeout=120)
+                raw = _run(
+                    ["log", "--no-walk=unsorted", f"--format={fmt}", *batch],
+                    cwd=self.path,
+                    timeout=120,
+                )
             except (GitError, subprocess.TimeoutExpired):
                 continue
             for chunk in raw.split("\x1e"):
                 parts = chunk.strip("\n").split("\x1f")
                 if len(parts) >= 7:
                     out[parts[0].strip()] = {
-                        "authored_at": parts[1], "author_name": parts[2],
-                        "author_email": parts[3], "committer_name": parts[4],
-                        "committer_email": parts[5], "message": parts[6]}
+                        "authored_at": parts[1],
+                        "author_name": parts[2],
+                        "author_email": parts[3],
+                        "committer_name": parts[4],
+                        "committer_email": parts[5],
+                        "message": parts[6],
+                    }
         return out

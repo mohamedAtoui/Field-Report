@@ -8,6 +8,7 @@ The `problems` table is the reason a bad run is diagnosable: a repo that fails
 to clone never kills the run, it lands here and shows up in the stage summary
 and in `usage problems`.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -23,6 +24,16 @@ CREATE TABLE IF NOT EXISTS repos (
   commit_sha    TEXT,                  -- the snapshot everything else refers to
   imports_it    INTEGER,               -- genuinely imports the library, not just declares it
   vendored      INTEGER                -- ships a copy of the library itself
+);
+
+CREATE TABLE IF NOT EXISTS dependencies (
+  repo TEXT PRIMARY KEY,
+  version TEXT,
+  evidence TEXT
+);
+CREATE TABLE IF NOT EXISTS run_metadata (
+  key TEXT PRIMARY KEY,
+  value TEXT
 );
 
 CREATE TABLE IF NOT EXISTS files (
@@ -98,7 +109,15 @@ class Store:
         never end a run, but it must never vanish either."""
         self.db.execute(
             "INSERT INTO problems (stage, subject, kind, detail) VALUES (?,?,?,?)",
-            (stage, subject, kind, detail[:500]))
+            (stage, subject, kind, detail[:500]),
+        )
+
+    def set_metadata(self, key: str, value: str | None) -> None:
+        self.execute("INSERT OR REPLACE INTO run_metadata (key,value) VALUES (?,?)", (key, value))
+
+    def metadata(self, key: str) -> str | None:
+        row = self.one("SELECT value FROM run_metadata WHERE key=?", (key,))
+        return row["value"] if row else None
 
     def clear_problems(self, stage: str) -> None:
         self.db.execute("DELETE FROM problems WHERE stage=?", (stage,))

@@ -23,6 +23,7 @@ handled here rather than hidden:
     X. That is sound because the subject is known, and it is exactly why the
     flag exists rather than being on by default.
 """
+
 from __future__ import annotations
 
 import re
@@ -31,43 +32,46 @@ from pathlib import Path
 from ..core import ui
 from ..core.config import Config
 from ..core.extract import extract
-from .find import library_repo
 from ..core.gitio import GitError, Repo
 from ..core.store import Store
+from .find import library_repo
 
 STAGE = "canon"
 
 # ```python ... ```  and  ~~~python ... ~~~
 _FENCE = re.compile(
     r"^[ \t]*(?P<fence>```+|~~~+)[ \t]*(?P<lang>[\w+-]*)[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)",
-    re.S | re.M)
+    re.S | re.M,
+)
 # .. code-block:: python  /  .. sourcecode:: python
 _RST = re.compile(
     r"^\.\.[ \t]+(?:code-block|sourcecode)::[ \t]*(?P<lang>\w*)[^\n]*\n"
-    r"(?P<body>(?:\n|[ \t]+[^\n]*\n)+)", re.M)
+    r"(?P<body>(?:\n|[ \t]+[^\n]*\n)+)",
+    re.M,
+)
 
 PYTHONISH = {"", "py", "python", "python3", "pycon"}
 DOC_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
 
 
-def code_blocks(text: str, suffix: str) -> list[str]:
-    """Every plausibly-Python block in one document."""
+def code_blocks_with_lines(text: str, suffix: str) -> list[tuple[str, int]]:
+    """Return snippets with their source-file starting line, not snippet offsets."""
     blocks = []
-    matcher = _RST if suffix == ".rst" else _FENCE
-    for match in matcher.finditer(text):
-        if match.group("lang").lower() not in PYTHONISH:
-            continue
-        body = match.group("body")
-        if suffix == ".rst":
-            body = _dedent(body)
-        if body.strip():
-            blocks.append(body)
-    # A README in .rst can still carry ``` fences, and vice versa.
-    if suffix == ".rst":
-        for match in _FENCE.finditer(text):
-            if match.group("lang").lower() in PYTHONISH and match.group("body").strip():
-                blocks.append(match.group("body"))
+    matchers = [_RST, _FENCE] if suffix == ".rst" else [_FENCE]
+    for matcher in matchers:
+        for match in matcher.finditer(text):
+            if match.group("lang").lower() not in PYTHONISH:
+                continue
+            body = match.group("body")
+            if matcher is _RST:
+                body = _dedent(body)
+            if body.strip():
+                blocks.append((body, text.count("\n", 0, match.start("body")) + 1))
     return blocks
+
+
+def code_blocks(text: str, suffix: str) -> list[str]:
+    return [body for body, _line in code_blocks_with_lines(text, suffix)]
 
 
 def _dedent(body: str) -> str:
@@ -75,8 +79,7 @@ def _dedent(body: str) -> str:
     if not lines:
         return ""
     indent = min(len(l) - len(l.lstrip()) for l in lines)
-    return "\n".join(l[indent:] if len(l) > indent else l.lstrip()
-                     for l in body.splitlines())
+    return "\n".join(l[indent:] if len(l) > indent else l.lstrip() for l in body.splitlines())
 
 
 def _clean(snippet: str) -> str:
@@ -91,51 +94,63 @@ def _clean(snippet: str) -> str:
     for line in snippet.splitlines():
         stripped = line.strip()
         if stripped.startswith((">>> ", "... ")):
-            lines.append(line[line.index(stripped) + 4:])
+            lines.append(line[line.index(stripped) + 4 :])
             continue
         if stripped in (">>>", "..."):
+            lines.append("")
             continue
         if stripped.startswith(("$ ", "% ", "pip ", "poetry ", "npm ", "uv ")):
+            lines.append("")
             continue
         lines.append(line)
     return "\n".join(lines)
 
 
-def doc_files(repo: Repo) -> list[str]:
+def doc_files(repo: Repo, ref: str = "HEAD") -> list[str]:
     """README, docs/ and examples/ - where a library keeps its worked examples."""
     wanted = []
-    for path in repo.files():
+    for path in repo.files(ref=ref):
         lower = path.lower()
         name = lower.rsplit("/", 1)[-1]
-        if lower.endswith(".py") and (lower.startswith("examples/")
-                                      or "/examples/" in lower
-                                      or lower.startswith("samples/")):
+        if lower.endswith(".py") and (
+            lower.startswith("examples/") or "/examples/" in lower or lower.startswith("samples/")
+        ):
             wanted.append(path)
         elif lower.endswith(DOC_SUFFIXES):
-            if name.startswith("readme") or lower.startswith("docs/") \
-                    or lower.startswith("examples/") or "/docs/" in lower:
+            if (
+                name.startswith("readme")
+                or lower.startswith("docs/")
+                or lower.startswith("examples/")
+                or "/docs/" in lower
+            ):
                 wanted.append(path)
     return wanted
 
 
-def harvest(repo: Repo, paths: list[str], packages: list[str]) -> dict:
+def harvest(repo: Repo, paths: list[str], packages: list[str], ref: str = "HEAD") -> dict:
     """Records from one library's own documentation."""
-    out = {"records": [], "blocks": 0, "unparseable": 0, "documents": 0,
-           "examples": 0, "failures": []}
+    out = {
+        "records": [],
+        "blocks": 0,
+        "unparseable": 0,
+        "documents": 0,
+        "examples": 0,
+        "failures": [],
+    }
     repo.prefetch(paths)
     for path in paths:
-        text = repo.read(path)
+        text = repo.read(path, ref=ref)
         if text is None:
             continue
         suffix = Path(path).suffix.lower()
         if suffix == ".py":
-            snippets = [text]
+            snippets = [(text, 1)]
             out["examples"] += 1
         else:
-            snippets = code_blocks(text, suffix)
+            snippets = code_blocks_with_lines(text, suffix)
             if snippets:
                 out["documents"] += 1
-        for index, snippet in enumerate(snippets):
+        for index, (snippet, first_line) in enumerate(snippets):
             out["blocks"] += 1
             records, error = extract(_clean(snippet), packages, relaxed=True)
             if error:
@@ -143,7 +158,9 @@ def harvest(repo: Repo, paths: list[str], packages: list[str]) -> dict:
                 out["failures"].append({"path": f"{path}#{index}", "error": error[:200]})
                 continue
             for record in records:
-                out["records"].append({**record, "path": path})
+                out["records"].append(
+                    {**record, "path": path, "line": record["line"] + first_line - 1}
+                )
     return out
 
 
@@ -156,7 +173,8 @@ def run(cfg: Config, store: Store, packages: list[str]) -> None:
     if not source_repo:
         ui.nothing_found(
             "source repository for this library",
-            'set "source_repo": "owner/name" in the config so the docs can be read.')
+            'set "source_repo": "owner/name" in the config so the docs can be read.',
+        )
         return
 
     repo = Repo(source_repo)
@@ -168,32 +186,59 @@ def run(cfg: Config, store: Store, packages: list[str]) -> None:
         ui.nothing_found("documentation could be fetched", f"{exc}")
         return
 
-    paths = doc_files(repo)
+    try:
+        revision = repo.resolve(cfg.docs_ref or "HEAD")
+    except GitError as exc:
+        store.problem(STAGE, source_repo, "docs_revision_missing", str(exc))
+        store.commit()
+        return
+    store.set_metadata("docs_ref", cfg.docs_ref or "HEAD")
+    store.set_metadata("docs_commit", revision)
+    store.set_metadata("docs_repo", source_repo)
+    store.set_metadata("package_version", cfg.package_version)
+    paths = doc_files(repo, ref=revision)
     if not paths:
         ui.nothing_found(
             "README, docs/ or examples/ in the library's repository",
-            "there is no yardstick to compare against for this library.")
+            "there is no yardstick to compare against for this library.",
+        )
         return
 
-    result = harvest(repo, paths, packages)
+    result = harvest(repo, paths, packages, ref=revision)
     for failure in result["failures"]:
         store.problem(STAGE, failure["path"], "unparseable_snippet", failure["error"])
 
     certain = [r for r in result["records"] if r["resolved"] == "certain"]
     store.executemany(
         "INSERT INTO usage (source, repo, path, line, symbol, kind, resolved, how,"
-        " args, shape) VALUES ('docs',?,?,?,?,?,?,?,?,?)",
-        [(source_repo, r["path"], r["line"], r["symbol"], r["kind"], r["resolved"],
-          r["how"], r["args"], r["shape"]) for r in result["records"]])
+        " args, shape, commit_sha) VALUES ('docs',?,?,?,?,?,?,?,?,?,?)",
+        [
+            (
+                source_repo,
+                r["path"],
+                r["line"],
+                r["symbol"],
+                r["kind"],
+                r["resolved"],
+                r["how"],
+                r["args"],
+                r["shape"],
+                revision,
+            )
+            for r in result["records"]
+        ],
+    )
     store.commit()
 
     symbols = len({r["symbol"] for r in certain})
     ui.row("documents", result["documents"])
     ui.row("example files", result["examples"])
     ui.row("code blocks", result["blocks"])
-    ui.row("unparseable", result["unparseable"],
-           f"{ui.percent(result['unparseable'], result['blocks'])}"
-           f"  placeholders, elided bodies")
+    ui.row(
+        "unparseable",
+        result["unparseable"],
+        f"{ui.percent(result['unparseable'], result['blocks'])}  placeholders, elided bodies",
+    )
     ui.rule()
     ui.row("documented calls", len(certain))
     ui.row("distinct symbols", symbols)
@@ -202,6 +247,7 @@ def run(cfg: Config, store: Store, packages: list[str]) -> None:
         ui.nothing_found(
             "documented calls could be extracted",
             "the library's examples exist but none resolved. Without a yardstick\n"
-            "    `compare` can only report what is popular, not what is correct.")
+            "    `compare` can only report what is popular, not what is correct.",
+        )
         return
     ui.next_step("usage compare")
